@@ -431,3 +431,36 @@ def test_sensitivity_marker_moves_with_its_element() -> None:
     assert [change.path for change in entry.changes] == ["rules.1.key"]
     assert entry.changes[0].provider_sensitive
     assert "s3cr3t" not in repr(entry.changes)
+
+
+def test_a_reorder_that_is_the_only_drift_is_shown_positionally() -> None:
+    """Terraform does not report a reshuffled set, so this list's order matters.
+
+    Hiding it would leave a drifted resource with nothing to say about why,
+    and an ordered list — a chain of rules evaluated first to last — is
+    exactly the case where the new order changes behaviour.
+    """
+    entry = parse_plan(
+        _update(
+            {"rules": ["allow-office", "deny-all"]},
+            {"rules": ["deny-all", "allow-office"]},
+        )
+    ).drift[0]
+    assert [(c.path, c.before, c.after) for c in entry.changes] == [
+        ("rules.0", "allow-office", "deny-all"),
+        ("rules.1", "deny-all", "allow-office"),
+    ]
+    assert entry.reordered == ()
+
+
+def test_a_reorder_next_to_a_suppressed_checksum_is_still_aligned() -> None:
+    """The checksum says something changed, so the reorder alone is not the story."""
+    entry = parse_plan(
+        _update(
+            {"cidr_blocks": ["a", "b"], "policy_sha256": "x"},
+            {"cidr_blocks": ["b", "a"], "policy_sha256": "y"},
+        )
+    ).drift[0]
+    assert entry.changes == ()
+    assert entry.suppressed == ("policy_sha256",)
+    assert entry.reordered == ("cidr_blocks",)

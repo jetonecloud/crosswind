@@ -307,6 +307,16 @@ def _diff(
     changes, suppressed = _positional_diff(
         before, aligned_after, before_sensitive, aligned_after_sensitive, bool(after)
     )
+    if reordered and not changes and not suppressed:
+        # Alignment explained away everything, yet Terraform reported the
+        # resource as drifted. Terraform compares a set by value, so a set
+        # that only came back reshuffled never reaches `resource_drift` at
+        # all. What is left is an ordered list whose order changed — and
+        # that order is the drift, so it is shown as it is.
+        changes, suppressed = _positional_diff(
+            before, after, before_sensitive, after_sensitive, bool(after)
+        )
+        return changes, suppressed, ()
     return changes, suppressed, tuple(reordered)
 
 
