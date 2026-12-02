@@ -185,7 +185,7 @@ fact rather than forty.
 
 | Key | Type | Notes |
 |---|---|---|
-| `path` | string | Dotted path. List elements are indexed by position. |
+| `path` | string | Dotted path. List elements are indexed by position in `before`; an element that only moved is not a change. A removed element keeps its old index, an added one is numbered after the existing ones. |
 | `before` | any \| null | What state said. Scalars pass through; containers are summarised as `"(3 items)"`. |
 | `after` | any \| null | What the provider found. |
 | `redacted` | boolean | We changed the value — a secret, a truncation, or a summarised container. |

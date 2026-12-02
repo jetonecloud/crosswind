@@ -208,7 +208,7 @@ Accepted, and listed so nobody is surprised:
 | A report leaks infrastructure structure | Inherent to the product. Short artifact retention, `.gitignore` entries. |
 | The refresh IAM policy is broad | Inherent to refreshing. [`iam/README.md`](../iam/README.md) documents what it can read and how to narrow it. |
 | `cloudtrail:LookupEvents` cannot be resource-scoped | AWS does not support it. `--no-attribution` is the alternative. |
-| A set-typed attribute can read as drift | Position-based diffing. The alternatives are worse; `.crosswindignore` is the workaround. |
+| An ordered list's reorder can be hidden | List elements are lined up by value before diffing, because plan JSON does not distinguish lists from sets. A reorder that is the resource's only drift is still shown; one next to other drift is not. |
 | A provider could leak a secret in an unmarked, oddly-named attribute | Two redaction layers, neither perfect. Truncation at 200 chars limits the blast radius. |
 
 ## What would be a vulnerability

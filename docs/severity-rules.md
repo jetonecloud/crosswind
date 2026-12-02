@@ -108,7 +108,9 @@ is identical in both.
 
 Globs against the **dotted attribute path** as it appears in a report:
 `ingress.0.cidr_blocks.1`, `tags.Owner`, `root_block_device.0.volume_size`.
-List elements are indexed by position.
+List elements are indexed by their position in state, after elements that
+only moved have been matched up, so `ingress.2` is the rule that was third
+before the drift, wherever the provider now lists it.
 
 Omit for any attribute. A rule with `paths` that match nothing on a given
 resource does not fire, and evaluation continues to the next rule.

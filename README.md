@@ -257,10 +257,13 @@ Read these before you rely on it.
   a configuration can contain an `external` data source or a provider that
   does whatever it likes. Crosswind cannot sandbox that. **Scan only code you
   trust, with read-only credentials.**
-- **A set-typed attribute can read as drift when nothing changed.** Providers
-  return set elements in arbitrary order, and Crosswind diffs by position, so
-  a reordered `cidr_blocks` can appear as a change. `.crosswindignore` is the
-  workaround.
+- **List order is only reported when it is the whole story.** Plan JSON does
+  not say whether an attribute is a list or a set, so Crosswind lines list
+  elements up by value before diffing: a reshuffled `cidr_blocks` next to a
+  real change is not reported, and one changed rule in a reordered `ingress`
+  block is one change. The cost is that an *ordered* list whose order changed
+  alongside some other drift on the same resource has its reorder hidden. When
+  the reorder is the only drift, it is shown as it is.
 - **`terraform init` must have been run in the stack already.** Crosswind runs
   `init -lockfile=readonly` so it never writes to your tree, which means a
   stack with no `.terraform.lock.hcl` is reported as "could not check" with

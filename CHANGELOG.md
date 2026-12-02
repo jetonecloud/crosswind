@@ -13,6 +13,11 @@ All notable changes to this project are documented in this file. The format is b
   - Notes when the arguments look swapped, when the reports come from different AWS accounts, and when the later run used a lower threshold so findings may look new only because the earlier run hid them.
   - [`docs/github-actions.md`](docs/github-actions.md) has a scheduled workflow that compares against the previous run's artifact, so the job summary shows what moved rather than the same accepted drift every morning.
 
+### Fixed
+
+- **A reordered set no longer reads as drift.** Providers return set elements in whatever order the API gives them, and Crosswind diffed lists by position, so a reshuffled `cidr_blocks` showed up as changes and one changed security group rule in a reordered `ingress` block turned into a change on every rule after it. List elements are now lined up by value before the diff: each element is matched to an equal one in state, and only what is left over is compared by position. A removed element reads as removed at its old index and an added one is numbered after the existing ones. Provider sensitivity markers move with their element, so a secret that changed position is still redacted.
+  - Plan JSON does not say whether an attribute is a list or a set. Terraform compares sets by value and does not report a set that only came back reshuffled, so when a reorder is the **only** thing that differs on a drifted resource, it is an ordered list whose order changed, and it is shown positionally rather than hidden. An ordered list reordered *alongside* other drift on the same resource has the reorder hidden; this replaces the README limitation that told you to use `.crosswindignore` for set noise.
+
 ## [0.1.0] - 2026-11-03
 
 The first release. Detects drift in the resources Terraform already manages, attributes it to a CloudTrail event where the evidence supports one, scores it against a rule set you can read, and recommends reverting or updating the code. It never does either.
