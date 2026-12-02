@@ -316,3 +316,118 @@ def test_replacement_is_distinguished_from_deletion() -> None:
         ],
     }
     assert parse_plan(payload).drift[0].kind is DriftKind.REPLACED
+
+
+def _update(before: dict[str, Any], after: dict[str, Any], **sensitive: Any) -> dict[str, Any]:
+    return {
+        "format_version": "1.2",
+        "terraform_version": "1.15.8",
+        "resource_drift": [
+            {
+                "address": "aws_security_group.web",
+                "mode": "managed",
+                "type": "aws_security_group",
+                "name": "web",
+                "change": {
+                    "actions": ["update"],
+                    "before": before,
+                    "after": after,
+                    "before_sensitive": sensitive.get("before_sensitive", {}),
+                    "after_sensitive": sensitive.get("after_sensitive", {}),
+                },
+            }
+        ],
+    }
+
+
+def test_reordered_set_elements_alongside_a_real_change_are_not_drift() -> None:
+    """The provider returned the CIDRs in another order. Only the tag drifted."""
+    entry = parse_plan(
+        _update(
+            {"cidr_blocks": ["10.0.0.0/8", "172.16.0.0/12"], "tags": {"env": "prod"}},
+            {"cidr_blocks": ["172.16.0.0/12", "10.0.0.0/8"], "tags": {"env": "dev"}},
+        )
+    ).drift[0]
+    assert [change.path for change in entry.changes] == ["tags.env"]
+    assert entry.reordered == ("cidr_blocks",)
+
+
+def test_one_changed_rule_in_a_reshuffled_block_is_one_change() -> None:
+    """Positionally, every rule after the moved one would read as changed."""
+    rule_a = {"cidr_blocks": ["10.0.0.0/8"], "from_port": 22}
+    rule_b = {"cidr_blocks": ["10.0.0.0/8"], "from_port": 443}
+    rule_c = {"cidr_blocks": ["10.0.0.0/8"], "from_port": 5432}
+    rule_c_opened = {"cidr_blocks": ["0.0.0.0/0"], "from_port": 5432}
+    entry = parse_plan(
+        _update(
+            {"ingress": [rule_a, rule_b, rule_c]},
+            {"ingress": [rule_c_opened, rule_a, rule_b]},
+        )
+    ).drift[0]
+    assert [change.path for change in entry.changes] == ["ingress.2.cidr_blocks.0"]
+    assert entry.changes[0].before == "10.0.0.0/8"
+    assert entry.changes[0].after == "0.0.0.0/0"
+
+
+def test_a_removed_element_reads_as_removed_at_its_own_index() -> None:
+    entry = parse_plan(
+        _update(
+            {"cidr_blocks": ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"], "name": "a"},
+            {"cidr_blocks": ["192.168.0.0/16", "10.0.0.0/8"], "name": "b"},
+        )
+    ).drift[0]
+    changes = {change.path: change for change in entry.changes}
+    assert set(changes) == {"cidr_blocks.1", "name"}
+    assert changes["cidr_blocks.1"].before == "172.16.0.0/12"
+    assert changes["cidr_blocks.1"].after is None
+
+
+def test_an_added_element_lands_after_the_existing_ones() -> None:
+    entry = parse_plan(
+        _update(
+            {"cidr_blocks": ["10.0.0.0/8", "172.16.0.0/12"]},
+            {"cidr_blocks": ["0.0.0.0/0", "172.16.0.0/12", "10.0.0.0/8"]},
+        )
+    ).drift[0]
+    assert [(c.path, c.before, c.after) for c in entry.changes] == [
+        ("cidr_blocks.2", None, "0.0.0.0/0")
+    ]
+
+
+def test_duplicate_elements_are_each_matched_once() -> None:
+    entry = parse_plan(
+        _update(
+            {"ports": [80, 80, 443], "name": "a"},
+            {"ports": [443, 80], "name": "b"},
+        )
+    ).drift[0]
+    ports = [change for change in entry.changes if change.path.startswith("ports.")]
+    # One of the two 80s is gone. Which index reads as removed does not
+    # matter; that exactly one does, with nothing else moving, is the point.
+    assert [(c.before, c.after) for c in ports] == [(80, None)]
+
+
+def test_lists_that_did_not_move_are_not_reported_as_reordered() -> None:
+    entry = parse_plan(
+        _update(
+            {"cidr_blocks": ["10.0.0.0/8", "172.16.0.0/12"]},
+            {"cidr_blocks": ["10.0.0.0/8", "0.0.0.0/0"]},
+        )
+    ).drift[0]
+    assert [change.path for change in entry.changes] == ["cidr_blocks.1"]
+    assert entry.reordered == ()
+
+
+def test_sensitivity_marker_moves_with_its_element() -> None:
+    """A secret that moved index must still be redacted at its new path."""
+    entry = parse_plan(
+        _update(
+            {"rules": [{"key": "public"}, {"key": "s3cr3t-OLD"}]},
+            {"rules": [{"key": "s3cr3t-NEW"}, {"key": "public"}]},
+            before_sensitive={"rules": [{}, {"key": True}]},
+            after_sensitive={"rules": [{"key": True}, {}]},
+        )
+    ).drift[0]
+    assert [change.path for change in entry.changes] == ["rules.1.key"]
+    assert entry.changes[0].provider_sensitive
+    assert "s3cr3t" not in repr(entry.changes)
