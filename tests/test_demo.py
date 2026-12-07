@@ -171,3 +171,22 @@ def test_the_demo_never_prints_a_provider_marked_secret(fmt: str, report) -> Non
     """
     output = render(report, fmt)
     assert "(sensitive value)" in output
+
+
+def test_the_demo_shows_an_acceptance_in_force_and_one_that_ran_out(report) -> None:
+    """Both, because showing only the first would sell it as a mute button."""
+    (held,) = report.accepted
+    assert held.acceptance.active
+    assert held.acceptance.fingerprint == held.fingerprint
+    assert held not in report.reportable
+
+    lapsed = [f for f in report.reportable if f.acceptance is not None]
+    assert [f.acceptance.status.value for f in lapsed] == ["expired"]
+    assert lapsed[0].acceptance.days_left < 0
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_the_demo_acceptances_reach_every_format(fmt: str, report) -> None:
+    text = render(report, fmt)
+    assert "OPS-388" in text, "the reason for the acceptance in force"
+    assert "expired" in text, "and the one that is counted again"

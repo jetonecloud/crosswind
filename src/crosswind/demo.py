@@ -14,6 +14,12 @@ a backend nobody can reach. Two findings are attributed, one is `unknown` so
 the honest case is visible, and one stack fails so the "could not check" path
 is on the page.
 
+Two findings have an entry in `.crosswind-accept.yml`. One is in force, so
+it is listed apart and not counted. The other ran out three days ago, so it
+is back among the findings saying so. Showing only the first would sell
+acceptances as a way to make drift go away, which is the opposite of the
+point.
+
 Every value here is invented. The account is `000000000000`, the IDs are
 obviously fake, and `tests/test_demo.py` asserts there are no real-looking
 credentials in it.
@@ -21,9 +27,13 @@ credentials in it.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
+from crosswind.core.accept import ACCEPT_FILENAME
 from crosswind.core.findings import (
+    Acceptance,
+    AcceptanceStatus,
     AttributeChange,
     Attribution,
     Confidence,
@@ -76,6 +86,32 @@ def _now() -> datetime:
     whenever the package was built.
     """
     return datetime.now(UTC)
+
+
+def _accept(
+    finding: Finding,
+    *,
+    reason: str,
+    owner: str,
+    days_left: int,
+) -> Finding:
+    """`finding` as it would look with an entry in the demo's acceptance file.
+
+    Pinned to the finding's own fingerprint, as `crosswind accept` writes it.
+    A negative `days_left` is an entry whose date has passed.
+    """
+    return replace(
+        finding,
+        acceptance=Acceptance(
+            status=AcceptanceStatus.ACTIVE if days_left >= 0 else AcceptanceStatus.EXPIRED,
+            reason=reason,
+            expires=(_now() + timedelta(days=days_left)).date(),
+            days_left=days_left,
+            owner=owner,
+            fingerprint=finding.fingerprint,
+            source=ACCEPT_FILENAME,
+        ),
+    )
 
 
 def demo_report(min_severity: Severity = Severity.LOW) -> Report:
@@ -133,31 +169,39 @@ def demo_report(min_severity: Severity = Severity.LOW) -> Report:
                 provider="hashicorp/aws",
                 region="eu-west-1",
             ),
-            Finding(
-                stack="infra/prod/network",
-                address="aws_lb_listener.public",
-                resource_type="aws_lb_listener",
-                kind=DriftKind.CHANGED,
-                changes=(
-                    AttributeChange(
-                        path="ssl_policy",
-                        before="ELBSecurityPolicy-TLS13-1-2-2021-06",
-                        after="ELBSecurityPolicy-2016-08",
+            _accept(
+                Finding(
+                    stack="infra/prod/network",
+                    address="aws_lb_listener.public",
+                    resource_type="aws_lb_listener",
+                    kind=DriftKind.CHANGED,
+                    changes=(
+                        AttributeChange(
+                            path="ssl_policy",
+                            before="ELBSecurityPolicy-TLS13-1-2-2021-06",
+                            after="ELBSecurityPolicy-2016-08",
+                        ),
                     ),
+                    severity=Severity.MEDIUM,
+                    severity_rule="lb-listener-changed",
+                    severity_reason=(
+                        "A load balancer listener or its certificate differs from the code."
+                    ),
+                    recommendation=Recommendation.INVESTIGATE,
+                    recommendation_reason=(
+                        "Check what is serving traffic now. A certificate swapped by "
+                        "hand is often a renewal nobody automated."
+                    ),
+                    attribution=Attribution.unknown("no_matching_events"),
+                    provider="hashicorp/aws",
+                    region="eu-west-1",
                 ),
-                severity=Severity.MEDIUM,
-                severity_rule="lb-listener-changed",
-                severity_reason=(
-                    "A load balancer listener or its certificate differs from the code."
+                reason=(
+                    "Older TLS policy kept for one partner integration until "
+                    "their client upgrade ships. Tracked in OPS-388."
                 ),
-                recommendation=Recommendation.INVESTIGATE,
-                recommendation_reason=(
-                    "Check what is serving traffic now. A certificate swapped by "
-                    "hand is often a renewal nobody automated."
-                ),
-                attribution=Attribution.unknown("no_matching_events"),
-                provider="hashicorp/aws",
-                region="eu-west-1",
+                owner="priya",
+                days_left=12,
             ),
         ),
     )
@@ -271,33 +315,38 @@ def demo_report(min_severity: Severity = Severity.LOW) -> Report:
         binary="tofu v1.13.2",
         duration_seconds=2.8,
         findings=(
-            Finding(
-                stack="infra/prod/services",
-                address='aws_ecs_service.api["worker"]',
-                resource_type="aws_ecs_service",
-                kind=DriftKind.CHANGED,
-                changes=(
-                    AttributeChange(
-                        path="task_definition",
-                        before="arn:aws:ecs:eu-west-1:000000000000:task-definition/api:41",
-                        after="arn:aws:ecs:eu-west-1:000000000000:task-definition/api:47",
+            _accept(
+                Finding(
+                    stack="infra/prod/services",
+                    address='aws_ecs_service.api["worker"]',
+                    resource_type="aws_ecs_service",
+                    kind=DriftKind.CHANGED,
+                    changes=(
+                        AttributeChange(
+                            path="task_definition",
+                            before="arn:aws:ecs:eu-west-1:000000000000:task-definition/api:41",
+                            after="arn:aws:ecs:eu-west-1:000000000000:task-definition/api:47",
+                        ),
                     ),
+                    severity=Severity.MEDIUM,
+                    severity_rule="ecs-task-definition-changed",
+                    severity_reason=(
+                        "The running task definition is not the one the code points at, "
+                        "so the deployed image may not be the one in the repository."
+                    ),
+                    recommendation=Recommendation.INVESTIGATE,
+                    recommendation_reason=(
+                        "Normal if you deploy images outside Terraform - in which case "
+                        "add an ignore rule and a `lifecycle.ignore_changes` so it stops "
+                        "reappearing."
+                    ),
+                    attribution=Attribution.unknown("outside_cloudtrail_retention"),
+                    provider="hashicorp/aws",
+                    region="eu-west-1",
                 ),
-                severity=Severity.MEDIUM,
-                severity_rule="ecs-task-definition-changed",
-                severity_reason=(
-                    "The running task definition is not the one the code points at, "
-                    "so the deployed image may not be the one in the repository."
-                ),
-                recommendation=Recommendation.INVESTIGATE,
-                recommendation_reason=(
-                    "Normal if you deploy images outside Terraform - in which case "
-                    "add an ignore rule and a `lifecycle.ignore_changes` so it stops "
-                    "reappearing."
-                ),
-                attribution=Attribution.unknown("outside_cloudtrail_retention"),
-                provider="hashicorp/aws",
-                region="eu-west-1",
+                reason="Hotfix image rolled out by hand during an incident. Tracked in OPS-371.",
+                owner="dmitri",
+                days_left=-3,
             ),
             Finding(
                 stack="infra/prod/services",
