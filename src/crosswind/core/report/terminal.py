@@ -16,8 +16,9 @@ check three of your stacks" changes how you read everything below it.
 
 from __future__ import annotations
 
+from crosswind.core.accept import describe as describe_acceptance
 from crosswind.core.findings import Confidence, Finding, Severity
-from crosswind.core.report.words import FAILED_NOTE, reason
+from crosswind.core.report.words import ACCEPTED_NOTE, FAILED_NOTE, reason
 from crosswind.core.scan import Report
 
 #: How many findings get the full treatment. The rest are one line each:
@@ -45,6 +46,7 @@ def render_terminal(report: Report) -> str:
     lines.extend(_failures(report))
     lines.extend(_summary(report))
     lines.extend(_findings(report))
+    lines.extend(_accepted(report))
     lines.extend(_footer(report))
     return "\n".join(lines).rstrip() + "\n"
 
@@ -92,14 +94,24 @@ def _failures(report: Report) -> list[str]:
 def _summary(report: Report) -> list[str]:
     counts = report.counts
     total = len(report.reportable)
+    accepted = len(report.accepted)
 
     if total == 0 and not report.failed_stacks:
-        lines = [
-            "No drift found at or above "
-            f"{report.min_severity.label}."
-            f"  ({len(report.clean_stacks)} stack"
-            f"{'s' if len(report.clean_stacks) != 1 else ''} checked, all clean)"
-        ]
+        if accepted:
+            # Not "no drift found": there is drift, and somebody has signed
+            # for it. Saying the first would be the report lying by summary.
+            lines = [
+                f"No drift to act on at or above {report.min_severity.label}.",
+                f"  {accepted} finding{'s' if accepted != 1 else ''} accepted for now, "
+                "listed below.",
+            ]
+        else:
+            lines = [
+                "No drift found at or above "
+                f"{report.min_severity.label}."
+                f"  ({len(report.clean_stacks)} stack"
+                f"{'s' if len(report.clean_stacks) != 1 else ''} checked, all clean)"
+            ]
         if report.ignored_total:
             lines.append(
                 f"  {report.ignored_total} finding"
@@ -113,6 +125,8 @@ def _summary(report: Report) -> list[str]:
         f"{total} finding{'s' if total != 1 else ''}" + (f": {', '.join(parts)}" if parts else ""),
         f"  {len(report.drifted_stacks)} of {len(report.stacks)} stacks have drift.",
     ]
+    if accepted:
+        lines.append(f"  {accepted} more accepted for now and not counted, listed below.")
     if report.ignored_total:
         lines.append(f"  {report.ignored_total} suppressed by .crosswindignore.")
     if total > DETAIL_LIMIT:
@@ -143,6 +157,10 @@ def _one(finding: Finding) -> list[str]:
         f"  [{_LABELS[finding.severity].strip()}] {finding.address}",
         f"      stack: {finding.stack}   ({finding.kind.label})",
     ]
+    if finding.acceptance is not None and not finding.acceptance.active:
+        # An acceptance that no longer holds is why this is back in the
+        # count, which is the first thing its owner will want to know.
+        lines.append(f"      note: {describe_acceptance(finding.acceptance)}")
 
     for change in finding.changes[:CHANGE_LIMIT]:
         lines.append(f"      {change.path}: {_value(change.before)} -> {_value(change.after)}")
@@ -161,6 +179,31 @@ def _one(finding: Finding) -> list[str]:
             lines.append(f"            {line}")
     lines.append(f"      do: {finding.recommendation.label} - {finding.recommendation_reason}")
     lines.append("")
+    return lines
+
+
+def _accepted(report: Report) -> list[str]:
+    """Drift somebody has accepted for now: shown, not counted.
+
+    Below the findings because it needs no action today, and not left out
+    because it is still drift. Each one carries who, until when and why, so
+    the section answers "why is this allowed?" without anyone opening a file.
+    """
+    accepted = report.accepted
+    if not accepted:
+        return []
+
+    lines = [_RULE, f"ACCEPTED FOR NOW ({len(accepted)})"]
+    lines.extend(f"  {line}" for line in _wrap(ACCEPTED_NOTE, width=68))
+    lines.append("")
+    for finding in accepted:
+        assert finding.acceptance is not None
+        lines.append(f"  [{_LABELS[finding.severity].strip()}] {finding.address}")
+        lines.append(f"      stack: {finding.stack}   ({finding.kind.label})")
+        lines.append(f"      {describe_acceptance(finding.acceptance)}")
+        for index, line in enumerate(_wrap(finding.acceptance.reason, width=58)):
+            lines.append(f"      {'reason: ' if index == 0 else '        '}{line}")
+        lines.append("")
     return lines
 
 

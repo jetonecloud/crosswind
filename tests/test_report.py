@@ -10,12 +10,15 @@ from __future__ import annotations
 import html as html_module
 import json
 import re
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 
 from crosswind.core.findings import (
+    Acceptance,
+    AcceptanceStatus,
     AttributeChange,
     Attribution,
     Confidence,
@@ -518,3 +521,116 @@ def test_html_severity_colours_are_distinct() -> None:
     from crosswind.core.report.html import SEVERITY_COLOURS
 
     assert len(set(SEVERITY_COLOURS.values())) == len(Severity)
+
+
+# --- accepted drift ------------------------------------------------------
+
+
+def _acceptance(
+    status: AcceptanceStatus = AcceptanceStatus.ACTIVE,
+    *,
+    days_left: int = 39,
+    reason: str = "Partner cutover, see OPS-412",
+) -> Acceptance:
+    return Acceptance(
+        status=status,
+        reason=reason,
+        expires=(NOW + timedelta(days=days_left)).date(),
+        days_left=days_left,
+        owner="dmitri",
+        fingerprint="3f9a1c2e7b10",
+        source=".crosswind-accept.yml",
+    )
+
+
+def _accepted_report(*extra: Finding, acceptance: Acceptance | None = None) -> Report:
+    accepted = replace(
+        finding(address="aws_security_group.partner"),
+        acceptance=acceptance or _acceptance(),
+    )
+    return report(
+        stacks=(
+            StackResult(path="infra/prod", status=StackStatus.DRIFTED, findings=(accepted, *extra)),
+        )
+    )
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_every_format_shows_accepted_drift_with_who_when_and_why(fmt: str) -> None:
+    """An acceptance that hid the finding would be an ignore rule."""
+    text = html_module.unescape(rendered(fmt, _accepted_report()))
+    assert "aws_security_group.partner" in text
+    assert "Partner cutover, see OPS-412" in text
+    assert "dmitri" in text
+    assert "2026-12-12" in text
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_accepted_drift_is_not_counted_as_a_finding(fmt: str) -> None:
+    item = _accepted_report(finding(address="aws_security_group.other"))
+    assert item.exit_code == 1
+    assert len(item.reportable) == 1
+    assert item.counts["critical"] == 1
+    text = rendered(fmt, item)
+    if fmt == "json":
+        payload = json.loads(text)
+        assert [entry["address"] for entry in payload["findings"]] == ["aws_security_group.other"]
+        assert [entry["address"] for entry in payload["accepted"]] == ["aws_security_group.partner"]
+    else:
+        assert "1 drift finding" in text or "1 finding" in text
+
+
+@pytest.mark.parametrize("fmt", ["terminal", "markdown", "html"])
+def test_a_report_with_only_accepted_drift_does_not_say_no_drift_found(fmt: str) -> None:
+    item = _accepted_report()
+    assert item.exit_code == 0
+    text = rendered(fmt, item).lower()
+    assert "no drift found" not in text
+    assert "every stack matches its code" not in text
+    assert "all clean" not in text
+    assert "no drift to act on" in text
+
+
+@pytest.mark.parametrize("fmt", ["terminal", "markdown", "html"])
+@pytest.mark.parametrize(
+    ("status", "phrase"),
+    [
+        (AcceptanceStatus.EXPIRED, "expired on"),
+        (AcceptanceStatus.CHANGED, "the drift has changed since"),
+    ],
+)
+def test_a_lapsed_acceptance_is_a_normal_finding_that_says_why(
+    fmt: str, status: AcceptanceStatus, phrase: str
+) -> None:
+    item = _accepted_report(acceptance=_acceptance(status, days_left=-2))
+    assert item.exit_code == 1
+    assert item.accepted == ()
+    text = html_module.unescape(rendered(fmt, item))
+    assert phrase in text
+    assert "accepted for now" not in text.lower()
+
+
+def test_an_acceptance_about_to_lapse_says_how_long_is_left() -> None:
+    text = rendered("terminal", _accepted_report(acceptance=_acceptance(days_left=3)))
+    assert "(3 days left)" in text
+
+
+def test_terminal_puts_accepted_drift_below_the_findings() -> None:
+    text = rendered("terminal", _accepted_report(finding(address="aws_security_group.other")))
+    assert text.index("aws_security_group.other") < text.index("ACCEPTED FOR NOW")
+    assert text.index("ACCEPTED FOR NOW") < text.index("aws_security_group.partner")
+    assert text.isascii()
+
+
+def test_markdown_escapes_an_acceptance_reason() -> None:
+    hostile = _acceptance(reason="a | b <script>alert(1)</script>")
+    text = rendered("markdown", _accepted_report(acceptance=hostile))
+    assert "<script>" not in text
+    assert "a \\| b" in text
+
+
+def test_html_escapes_an_acceptance_reason() -> None:
+    hostile = _acceptance(reason='<img src=x onerror="alert(1)">')
+    text = rendered("html", _accepted_report(acceptance=hostile))
+    assert "<img" not in text
+    assert "&lt;img" in text

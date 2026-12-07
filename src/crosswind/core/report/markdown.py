@@ -17,8 +17,9 @@ Specific things GitHub makes you care about:
 
 from __future__ import annotations
 
+from crosswind.core.accept import describe as describe_acceptance
 from crosswind.core.findings import Finding, Severity
-from crosswind.core.report.words import READ_ONLY_NOTE, reason
+from crosswind.core.report.words import ACCEPTED_NOTE, READ_ONLY_NOTE, reason
 from crosswind.core.scan import Report
 
 #: Findings rendered in full. The rest go in a collapsed table.
@@ -52,6 +53,9 @@ def render_markdown(report: Report) -> str:
     if report.reportable:
         blocks.append(_findings(report))
 
+    if report.accepted:
+        blocks.append(_accepted(report))
+
     blocks.append(_footer(report))
     text = "\n\n".join(block for block in blocks if block).rstrip() + "\n"
 
@@ -76,6 +80,8 @@ def _heading(report: Report) -> str:
         headline = f"{failed} stack{_s(failed)} could not be checked"
     elif total:
         headline = f"{total} drift finding{_s(total)}"
+    elif report.accepted:
+        headline = f"No drift to act on, {len(report.accepted)} accepted for now"
     else:
         headline = "No drift found"
 
@@ -97,6 +103,8 @@ def _summary_table(report: Report) -> str:
         f"| Findings | {counts['critical']} critical, {counts['high']} high, "
         f"{counts['medium']} medium, {counts['low']} low |"
     )
+    if report.accepted:
+        rows.append(f"| Accepted for now, not counted | {len(report.accepted)} |")
     if report.ignored_total:
         rows.append(f"| Suppressed by `.crosswindignore` | {report.ignored_total} |")
     rows.append(f"| Threshold | `{report.min_severity.label}` |")
@@ -168,6 +176,11 @@ def _one(finding: Finding) -> str:
         f"<sub>rule `{_cell(finding.severity_rule)}`</sub>",
         f"- **Who changed it:** {_who(finding)}",
     ]
+    if finding.acceptance is not None and not finding.acceptance.active:
+        lines.append(
+            f"- **Counted again:** {_cell(describe_acceptance(finding.acceptance))}. "
+            f"The reason given was: {_cell(finding.acceptance.reason)}"
+        )
     if finding.cost:
         lines.append(
             f"- **Cost:** about ${finding.cost.monthly_usd:,.2f}/month different. "
@@ -188,6 +201,33 @@ def _one(finding: Finding) -> str:
         extra = len(finding.changes) - CHANGE_LIMIT
         if extra > 0:
             lines.append(f"| | | _and {extra} more attribute{_s(extra)}_ |")
+    return "\n".join(lines)
+
+
+def _accepted(report: Report) -> str:
+    """Accepted drift as one table: visible, compact, and not a finding card.
+
+    Not collapsed. Hiding it behind a `<details>` would make an acceptance
+    behave like an ignore rule, and the difference between the two is that
+    this one stays in front of people.
+    """
+    accepted = report.accepted
+    lines = [
+        f"### Accepted for now ({len(accepted)})",
+        "",
+        ACCEPTED_NOTE,
+        "",
+        "| Severity | Stack | Resource | Accepted | Reason |",
+        "|---|---|---|---|---|",
+    ]
+    for finding in accepted:
+        assert finding.acceptance is not None
+        lines.append(
+            f"| {_BADGES[finding.severity]} | {_cell(finding.stack)} | "
+            f"`{_cell(finding.address)}` | "
+            f"{_cell(describe_acceptance(finding.acceptance).removeprefix('accepted '))} | "
+            f"{_cell(finding.acceptance.reason)} |"
+        )
     return "\n".join(lines)
 
 

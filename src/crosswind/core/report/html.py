@@ -28,8 +28,9 @@ from __future__ import annotations
 
 from html import escape
 
+from crosswind.core.accept import describe as describe_acceptance
 from crosswind.core.findings import Finding, Severity
-from crosswind.core.report.words import FAILED_NOTE, reason
+from crosswind.core.report.words import ACCEPTED_NOTE, FAILED_NOTE, reason
 from crosswind.core.scan import Report
 
 #: Preflight's PDF palette, converted from its 0-1 floats. Same document,
@@ -73,6 +74,7 @@ def render_html(report: Report) -> str:
 {_summary(report)}
 {_failures(report)}
 {_findings(report)}
+{_accepted(report)}
 {_footer(report)}
 </main>
 </body>
@@ -88,6 +90,8 @@ def _title(report: Report) -> str:
         return f"Crosswind: {len(report.failed_stacks)} stacks could not be checked"
     if total:
         return f"Crosswind: {total} drift finding{'s' if total != 1 else ''}"
+    if report.accepted:
+        return "Crosswind: no drift to act on"
     return "Crosswind: no drift found"
 
 
@@ -132,9 +136,22 @@ def _summary(report: Report) -> str:
             f' &middot; <strong class="bad">{len(report.failed_stacks)} '
             f"could not be checked</strong>"
         )
+    if report.accepted:
+        stacks += f" &middot; {len(report.accepted)} accepted for now, not counted"
     if report.ignored_total:
         stacks += f" &middot; {report.ignored_total} suppressed by <code>.crosswindignore</code>"
     stacks += "</p>"
+
+    if not report.reportable and not report.failed_stacks and report.accepted:
+        count = len(report.accepted)
+        return f"""
+<section class="summary">
+  <p class="clean">No drift to act on at or above
+  <strong>{escape(report.min_severity.label)}</strong>.
+  {count} finding{"s" if count != 1 else ""} accepted for now, listed below.</p>
+  {stacks}
+</section>
+"""
 
     if not report.reportable and not report.failed_stacks:
         return f"""
@@ -238,6 +255,7 @@ def _card(finding: Finding) -> str:
   </div>
   <p class="meta">{escape(finding.stack)} &middot; {escape(finding.resource_type)}
   &middot; {escape(finding.kind.label)}</p>
+  {_lapsed(finding)}
   {table}
   <p class="why">{escape(finding.severity_reason)}
   <span class="rule">rule <code>{escape(finding.severity_rule)}</code></span></p>
@@ -247,6 +265,55 @@ def _card(finding: Finding) -> str:
   <strong>{escape(finding.recommendation.label)}</strong> &mdash;
   {escape(finding.recommendation_reason)}</p>
 </article>
+"""
+
+
+def _lapsed(finding: Finding) -> str:
+    """Why a finding that was accepted is being counted again."""
+    acceptance = finding.acceptance
+    if acceptance is None or acceptance.active:
+        return ""
+    return (
+        f'<p class="lapsed"><strong>Counted again:</strong> '
+        f"{escape(describe_acceptance(acceptance))}. "
+        f'<span class="basis">The reason given was: {escape(acceptance.reason)}</span></p>'
+    )
+
+
+def _accepted(report: Report) -> str:
+    """Accepted drift: on the page, in its own section, never collapsed.
+
+    The reader of this file is often the person who should be asking why
+    something is allowed. So each row says who accepted it, until when, and
+    in their words why.
+    """
+    accepted = report.accepted
+    if not accepted:
+        return ""
+
+    rows = ""
+    for finding in accepted:
+        assert finding.acceptance is not None
+        colour = SEVERITY_COLOURS[finding.severity]
+        rows += f"""
+    <tr>
+      <td><span class="badge"
+        style="background:{colour}">{escape(finding.severity.label)}</span></td>
+      <td><code>{escape(finding.address)}</code>
+      <span class="basis">{escape(finding.stack)}</span></td>
+      <td>{escape(describe_acceptance(finding.acceptance).removeprefix("accepted "))}</td>
+      <td>{escape(finding.acceptance.reason)}</td>
+    </tr>"""
+
+    return f"""
+<section class="accepted">
+  <h2>Accepted for now ({len(accepted)})</h2>
+  <p class="basis">{escape(ACCEPTED_NOTE)}</p>
+  <table class="changes">
+    <thead><tr><th>Severity</th><th>Resource</th><th>Accepted</th><th>Reason</th></tr></thead>
+    <tbody>{rows}</tbody>
+  </table>
+</section>
 """
 
 
@@ -424,6 +491,11 @@ table.changes td.more {{ color: var(--dim); font-style: italic; }}
 }}
 .who, .do, .cost {{ font-size: .9rem; margin-bottom: .4rem; }}
 .unknown {{ color: var(--dim); font-style: italic; }}
+.lapsed {{
+  font-size: .9rem; background: #fdf3f2; padding: .55rem .8rem;
+  border-left: 3px solid var(--severity); border-radius: 0 3px 3px 0;
+}}
+.accepted td .basis {{ display: block; }}
 .cost {{ background: var(--wash); padding: .6rem .8rem; border-radius: 3px; }}
 
 footer {{

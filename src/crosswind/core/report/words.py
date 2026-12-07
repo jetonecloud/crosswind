@@ -37,6 +37,14 @@ READ_ONLY_NOTE = (
 FAILED_NOTE = "These were not scanned. They are not known to be clean."
 
 
+#: Above the accepted findings in every format. They are not good news and
+#: not resolved, and a reader skimming should not take them for either.
+ACCEPTED_NOTE = (
+    "Still drift. Somebody has accepted each of these until a set date, so they "
+    "are not counted. They count again when the date passes or the drift changes."
+)
+
+
 def reason(code: str | None) -> str:
     """A reason code as a sentence fragment.
 
