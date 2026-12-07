@@ -278,6 +278,7 @@ def test_json_includes_every_documented_finding_field() -> None:
     payload = json.loads(rendered("json", report()))
     expected = {
         "id",
+        "fingerprint",
         "stack",
         "address",
         "resource_type",

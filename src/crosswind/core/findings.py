@@ -17,7 +17,9 @@ Three rules shaped these types:
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import hashlib
+import json
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
@@ -263,6 +265,43 @@ class CostEstimate:
         }
 
 
+#: Hex characters kept from the digest. Twelve is 48 bits: this tells two
+#: states of one resource apart, it does not have to resist an attacker.
+FINGERPRINT_LENGTH = 12
+
+
+def drift_fingerprint(kind: str, changes: Iterable[tuple[str, Any, Any]]) -> str:
+    """A short, stable name for *this exact* drift on a resource.
+
+    Built from the drift kind and every `(path, before, after)`, in path
+    order, so it is the same on every run for as long as the drift is the
+    same and different the moment an attribute joins, leaves or moves to
+    another value. Severity, attribution and cost are left out on purpose:
+    they are opinions about the drift, and a rule edit or a CloudTrail event
+    ageing out should not make it look like a different change.
+
+    It takes plain values rather than a `Finding` so a finding read back out
+    of a JSON report hashes to the same thing as the one that was written.
+
+    One limit, inherent to redaction: a sensitive value reaches a finding as
+    a placeholder, so a secret changing from one value to another does not
+    change the fingerprint.
+    """
+    rows = sorted(([path, before, after] for path, before, after in changes), key=_row_key)
+    canonical = json.dumps(
+        {"kind": kind, "changes": rows},
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+        default=str,
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:FINGERPRINT_LENGTH]
+
+
+def _row_key(row: list[Any]) -> str:
+    return str(row[0])
+
+
 @dataclass(frozen=True)
 class Finding:
     """One drifted resource, scored and attributed.
@@ -294,6 +333,14 @@ class Finding:
         return f"{self.stack}::{self.address}"
 
     @property
+    def fingerprint(self) -> str:
+        """Names this exact drift, so "is it still the same change?" has an answer."""
+        return drift_fingerprint(
+            self.kind.value,
+            ((change.path, change.before, change.after) for change in self.changes),
+        )
+
+    @property
     def changed_paths(self) -> tuple[str, ...]:
         return tuple(change.path for change in self.changes)
 
@@ -305,6 +352,7 @@ class Finding:
     def to_dict(self) -> dict[str, Any]:
         return {
             "id": self.id,
+            "fingerprint": self.fingerprint,
             "stack": self.stack,
             "address": self.address,
             "resource_type": self.resource_type,

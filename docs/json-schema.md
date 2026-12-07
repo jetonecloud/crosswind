@@ -34,7 +34,7 @@ if major != 1:
 
 ```json
 {
-  "schema_version": "1.0",
+  "schema_version": "1.1",
   "tool": "crosswind",
   "generated_at": "2026-11-03T14:30:00+00:00",
   "started_at": "2026-11-03T14:29:48+00:00",
@@ -155,6 +155,7 @@ level is what to report and the per-stack lists are the full picture.
 | Key | Type | Notes |
 |---|---|---|
 | `id` | string | `<stack>::<address>`. Stable across runs, so two reports can be diffed to see what was actually dealt with. |
+| `fingerprint` | string | Twelve hex characters naming this exact drift: the drift kind and every changed path with both its values. The same for as long as the drift is the same, different once an attribute joins, leaves or changes value. Severity, attribution and cost are not part of it. Added in 1.1. |
 | `address` | string | The Terraform address, verbatim — including `[0]`, `["key"]` and any `module.foo.` prefix. What you grep for. |
 | `resource_type` | string | `aws_security_group`. Identical under Terraform and OpenTofu. |
 | `provider` | string \| null | `hashicorp/aws`. The registry host is stripped, since it differs between the two tools for identical providers. |
