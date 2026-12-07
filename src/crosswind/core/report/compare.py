@@ -19,6 +19,7 @@ import json
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
+from crosswind.core.accept import describe as describe_acceptance
 from crosswind.core.compare import Comparison, Delta, Entry, unverified_reason
 from crosswind.core.report.markdown import _cell
 
@@ -104,6 +105,10 @@ def _terminal_entry(entry: Entry, *, detailed: bool) -> list[str]:
     if entry.worsened and entry.severity_before is not None:
         label = f"{entry.severity_before.value.upper()} -> {label}"
     lines = [f"  [{label}] {entry.address}", f"      stack: {entry.stack}"]
+    # Unless the differences below are about to say it: a finding that has
+    # just been accepted lists that as what changed.
+    if entry.accepted and not any(item.startswith("now accepted") for item in entry.differences):
+        lines.append(f"      {_acceptance_line(entry)}")
     if not detailed:
         return lines
     if entry.delta is Delta.UNVERIFIED:
@@ -200,6 +205,8 @@ def _markdown_table(entries: Sequence[Entry], delta: Delta) -> str:
             detail = "; ".join(entry.differences).replace(" -> ", " → ")
         else:
             detail = ", ".join(path for path, _, _ in _change_rows(entry.current)[:5])
+        if entry.accepted and "now accepted" not in detail:
+            detail = f"{detail} ({_acceptance_line(entry)})" if detail else _acceptance_line(entry)
         rows.append(
             f"| {severity} | `{_cell(entry.address)}` | `{_cell(entry.stack)}` | "
             f"{_cell(detail) or '-'} |"
@@ -234,8 +241,11 @@ def _headline(comparison: Comparison) -> str:
         parts.append(f"{new} new")
     if worse:
         parts.append(f"{worse} worse")
-    if len(comparison.changed) > worse:
-        parts.append(f"{len(comparison.changed) - worse} otherwise changed")
+    lapsed = len([entry for entry in comparison.lapsed if not entry.worsened])
+    if lapsed:
+        parts.append(f"{lapsed} no longer accepted")
+    if len(comparison.changed) > worse + lapsed:
+        parts.append(f"{len(comparison.changed) - worse - lapsed} otherwise changed")
     if resolved:
         parts.append(f"{resolved} resolved")
     if unverified:
@@ -263,11 +273,18 @@ def _verdict(comparison: Comparison) -> str:
         return "Exit 2: the later report has stacks it could not check."
     if comparison.regressions:
         count = len(comparison.regressions)
+        kinds = "new, worsened or no longer accepted" if comparison.lapsed else "new or worsened"
         return (
-            f"Exit 1: {count} new or worsened finding{'s' if count != 1 else ''} at or above "
+            f"Exit 1: {count} {kinds} finding{'s' if count != 1 else ''} at or above "
             f"{comparison.fail_threshold.value}."
         )
     return f"Exit 0: nothing new or worse at or above {comparison.fail_threshold.value}."
+
+
+def _acceptance_line(entry: Entry) -> str:
+    """The later report's acceptance of this finding, in the shared wording."""
+    acceptance = (entry.after or {}).get("acceptance")
+    return describe_acceptance(acceptance) if isinstance(acceptance, dict) else "accepted"
 
 
 def _describe(data: Mapping[str, Any], source: str) -> str:

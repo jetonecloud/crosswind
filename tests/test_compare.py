@@ -307,3 +307,141 @@ def test_load_report_rejects_what_it_cannot_read(
 def test_load_report_missing_file(tmp_path: Path) -> None:
     with pytest.raises(CompareError, match="could not read"):
         load_report(tmp_path / "nope.json")
+
+
+# --- accepted drift ------------------------------------------------------
+
+
+def acceptance(status: str = "active", *, expires: str = "2027-01-15") -> dict[str, Any]:
+    return {
+        "status": status,
+        "reason": "Partner cutover, OPS-412",
+        "owner": "dmitri",
+        "expires": expires,
+        "days_left": 30 if status == "active" else -1,
+        "fingerprint": None,
+        "source": ".crosswind-accept.yml",
+    }
+
+
+def accepted(item: dict[str, Any], status: str = "active") -> dict[str, Any]:
+    return {**item, "acceptance": acceptance(status)}
+
+
+def with_accepted(base: dict[str, Any], items: list[dict[str, Any]]) -> dict[str, Any]:
+    """A report whose `accepted` list holds `items`, as a scan writes it."""
+    return {**base, "accepted": items}
+
+
+def test_a_finding_that_was_accepted_is_not_called_resolved() -> None:
+    """It left the findings list for the accepted list. It did not go away."""
+    before = report([finding()])
+    after = with_accepted(report([], generated_at=LATER), [accepted(finding())])
+
+    result = run(before, after)
+
+    (entry,) = result.entries
+    assert entry.delta is Delta.CHANGED
+    assert entry.accepted
+    assert entry.differences == ("now accepted by dmitri until 2027-01-15",)
+    assert result.resolved == ()
+    assert result.exit_code == EXIT_CLEAN
+
+
+def test_new_drift_that_is_already_accepted_does_not_fail_the_comparison() -> None:
+    after = with_accepted(report([], generated_at=LATER), [accepted(finding())])
+    result = run(report([]), after)
+    assert deltas(result) == {"infra/prod::aws_security_group.web": "new"}
+    assert result.regressions == ()
+    assert result.exit_code == EXIT_CLEAN
+
+
+def test_an_acceptance_that_ran_out_fails_the_comparison() -> None:
+    """Nothing about the resource changed. It is still the day to deal with it."""
+    before = with_accepted(report([]), [accepted(finding())])
+    after = report([accepted(finding(), "expired")], generated_at=LATER)
+
+    result = run(before, after)
+
+    (entry,) = result.entries
+    assert entry.delta is Delta.CHANGED
+    assert entry.lapsed
+    assert not entry.accepted
+    assert entry.differences == ("counted again: acceptance by dmitri expired on 2027-01-15",)
+    assert result.lapsed == (entry,)
+    assert result.regressions == (entry,)
+    assert result.exit_code == EXIT_DRIFT
+    assert result.summary()["lapsed"] == 1
+
+
+def test_drift_that_moved_on_from_what_was_accepted_fails_the_comparison() -> None:
+    before = with_accepted(report([]), [accepted(finding())])
+    moved = finding(changes=[("ingress.0.cidr_blocks.0", "10/8", "0/0"), ("egress", 1, 2)])
+    after = report([accepted(moved, "changed")], generated_at=LATER)
+
+    result = run(before, after)
+
+    (entry,) = result.entries
+    assert entry.lapsed
+    assert any("the drift has changed since" in item for item in entry.differences)
+    assert result.exit_code == EXIT_DRIFT
+
+
+def test_an_acceptance_that_was_deleted_counts_again() -> None:
+    before = with_accepted(report([]), [accepted(finding())])
+    after = report([{**finding(), "acceptance": None}], generated_at=LATER)
+    result = run(before, after)
+    assert result.entries[0].differences == ("counted again: its acceptance was removed",)
+    assert result.exit_code == EXIT_DRIFT
+
+
+def test_a_lapsed_acceptance_below_the_threshold_does_not_fail() -> None:
+    before = with_accepted(report([]), [accepted(finding(severity="low"))])
+    after = report([accepted(finding(severity="low"), "expired")], generated_at=LATER)
+    result = run(before, after, fail_threshold=Severity.HIGH)
+    assert result.lapsed != ()
+    assert result.exit_code == EXIT_CLEAN
+
+
+def test_accepted_both_times_and_unchanged_is_persisting() -> None:
+    both = with_accepted(report([]), [accepted(finding())])
+    result = run(both, {**both, "generated_at": LATER})
+    assert deltas(result) == {"infra/prod::aws_security_group.web": "persisting"}
+    assert result.entries[0].accepted
+    assert result.exit_code == EXIT_CLEAN
+
+
+def test_an_accepted_finding_that_got_worse_does_not_fail_while_it_is_accepted() -> None:
+    """The acceptance was not pinned, so it covers this. The comparison still says so."""
+    before = with_accepted(report([]), [accepted(finding(severity="medium"))])
+    after = with_accepted(report([], generated_at=LATER), [accepted(finding(severity="critical"))])
+    result = run(before, after)
+    assert result.worsened != ()
+    assert result.regressions == ()
+    assert result.exit_code == EXIT_CLEAN
+
+
+def test_accepted_drift_that_was_fixed_is_resolved() -> None:
+    before = with_accepted(report([]), [accepted(finding())])
+    result = run(before, report([], [stack(status="clean")], generated_at=LATER))
+    assert deltas(result) == {"infra/prod::aws_security_group.web": "resolved"}
+
+
+def test_a_report_from_before_acceptances_still_compares() -> None:
+    old = report([finding()])
+    assert "accepted" not in old
+    result = run(old, {**old, "generated_at": LATER})
+    assert deltas(result) == {"infra/prod::aws_security_group.web": "persisting"}
+
+
+def test_a_malformed_accepted_list_is_rejected() -> None:
+    with pytest.raises(CompareError, match="`accepted` that is not a list"):
+        parse_report({**report([]), "accepted": "yes"})
+    with pytest.raises(CompareError, match="without an id"):
+        parse_report({**report([]), "accepted": [{"address": "x"}]})
+
+
+def test_the_demo_report_compares_with_its_accepted_findings() -> None:
+    data = json.loads(json.dumps(demo_report().to_dict(), default=str))
+    parsed = parse_report(data)
+    assert set(parsed.findings) >= {item["id"] for item in data["accepted"]}

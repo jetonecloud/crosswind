@@ -21,6 +21,14 @@ Each of those is reported as `unverified`, with a reason code, and never as
 `resolved`. Calling a hole in the later report "fixed" would be the comparison
 equivalent of calling a broken stack clean.
 
+Accepted drift is the fifth way to get this wrong. A report lists findings
+somebody has accepted separately from the ones that count, so a finding that
+was accepted between two runs leaves one list and joins the other. Both lists
+are read here, which keeps it from looking resolved: it is still there, and
+the comparison says it is now accepted. The reverse matters more. A finding
+whose acceptance ran out, or whose drift moved on from what was accepted, is
+counted again, and that fails a comparison the same way new drift does.
+
 This module works on the parsed JSON rather than on `Report` objects, because
 its inputs are files written by an earlier run — possibly by an older
 Crosswind — and not something this process built.
@@ -36,11 +44,13 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
-from crosswind.core.findings import Severity
+from crosswind.core.accept import describe as describe_acceptance
+from crosswind.core.findings import AcceptanceStatus, Severity
 from crosswind.core.scan import EXIT_CLEAN, EXIT_DRIFT, EXIT_ERROR
 
 #: The comparison's own JSON contract, versioned the same way as the report.
-COMPARE_SCHEMA_VERSION = "1.0"
+#: 1.1 added `accepted` and `lapsed` to each entry and `summary.lapsed`.
+COMPARE_SCHEMA_VERSION = "1.1"
 
 #: The report schema majors this module knows how to read.
 SUPPORTED_MAJORS = frozenset({1})
@@ -111,7 +121,14 @@ class ReportFile:
 
     @property
     def findings(self) -> dict[str, Mapping[str, Any]]:
-        return {item["id"]: item for item in self.data["findings"]}
+        """Every finding the report shows: the ones that count and the accepted.
+
+        A report from before acceptances has no `accepted` list, which reads
+        as nothing accepted.
+        """
+        accepted = self.data.get("accepted")
+        both = [*self.data["findings"], *(accepted if isinstance(accepted, list) else [])]
+        return {item["id"]: item for item in both}
 
     @property
     def stacks(self) -> dict[str, Mapping[str, Any]]:
@@ -152,7 +169,10 @@ def parse_report(data: Any, *, source: str = "<report>") -> ReportFile:
     stacks = data.get("stacks")
     if not isinstance(findings, list) or not isinstance(stacks, list):
         raise CompareError(f"{source} is missing its findings or stacks list.")
-    for item in findings:
+    accepted = data.get("accepted")
+    if accepted is not None and not isinstance(accepted, list):
+        raise CompareError(f"{source} has an `accepted` that is not a list.")
+    for item in [*findings, *(accepted or [])]:
         if not isinstance(item, dict) or not isinstance(item.get("id"), str):
             raise CompareError(f"{source} has a finding without an id.")
     for item in stacks:
@@ -210,6 +230,26 @@ class Entry:
             self.delta is Delta.CHANGED and before is not None and self.severity.rank < before.rank
         )
 
+    @property
+    def accepted(self) -> bool:
+        """Is the finding in the later report with an acceptance in force?"""
+        return self.after is not None and _accepted(self.after)
+
+    @property
+    def lapsed(self) -> bool:
+        """Accepted in the earlier report, counted in the later one.
+
+        Either the date passed or the drift is no longer what was accepted.
+        Nothing about the resource need have changed for this to be the
+        morning somebody has to deal with it.
+        """
+        return (
+            self.before is not None
+            and self.after is not None
+            and _accepted(self.before)
+            and not _accepted(self.after)
+        )
+
     def to_dict(self) -> dict[str, Any]:
         severity_before = self.severity_before
         return {
@@ -220,6 +260,8 @@ class Entry:
             "severity": self.severity.value,
             "severity_before": severity_before.value if severity_before else None,
             "worsened": self.worsened,
+            "accepted": self.accepted,
+            "lapsed": self.lapsed,
             "reason": self.reason,
             "differences": list(self.differences),
             "before": dict(self.before) if self.before is not None else None,
@@ -274,10 +316,23 @@ class Comparison:
         return tuple(entry for entry in self.changed if entry.worsened)
 
     @property
+    def lapsed(self) -> tuple[Entry, ...]:
+        return tuple(entry for entry in self.changed if entry.lapsed)
+
+    @property
     def regressions(self) -> tuple[Entry, ...]:
-        """New or worsened findings at or above the threshold: what fails a build."""
-        candidates = self.new + self.worsened
-        return tuple(entry for entry in candidates if entry.severity.at_least(self.fail_threshold))
+        """What fails a build: new, worsened, or no longer accepted.
+
+        At or above the threshold, and not accepted in the later report. New
+        drift that somebody accepted before the run does not fail it, which
+        is the whole reason to accept something.
+        """
+        candidates = {entry.id: entry for entry in self.new + self.worsened + self.lapsed}
+        return tuple(
+            entry
+            for entry in candidates.values()
+            if entry.severity.at_least(self.fail_threshold) and not entry.accepted
+        )
 
     @property
     def exit_code(self) -> int:
@@ -298,6 +353,7 @@ class Comparison:
             "new": len(self.new),
             "changed": len(self.changed),
             "worsened": len(self.worsened),
+            "lapsed": len(self.lapsed),
             "persisting": len(self.persisting),
             "resolved": len(self.resolved),
             "unverified": len(self.unverified),
@@ -444,6 +500,16 @@ def _differences(before: Mapping[str, Any], after: Mapping[str, Any]) -> tuple[s
         found.append(f"no longer differs: {', '.join(removed)}")
     if moved:
         found.append(f"different value now: {', '.join(moved)}")
+
+    was_accepted, is_accepted = _accepted(before), _accepted(after)
+    acceptance = after.get("acceptance")
+    if is_accepted and not was_accepted and isinstance(acceptance, dict):
+        found.append(f"now {describe_acceptance(acceptance)}")
+    elif was_accepted and not is_accepted:
+        if isinstance(acceptance, dict):
+            found.append(f"counted again: {describe_acceptance(acceptance)}")
+        else:
+            found.append("counted again: its acceptance was removed")
     return tuple(found)
 
 
@@ -520,6 +586,14 @@ def _severity(finding: Mapping[str, Any]) -> Severity:
         return Severity.parse(value) if isinstance(value, str) else Severity.LOW
     except ValueError:
         return Severity.LOW
+
+
+def _accepted(finding: Mapping[str, Any]) -> bool:
+    """Does this finding, as a report recorded it, have an acceptance in force?"""
+    acceptance = finding.get("acceptance")
+    return (
+        isinstance(acceptance, dict) and acceptance.get("status") == AcceptanceStatus.ACTIVE.value
+    )
 
 
 def _failed(stack: Mapping[str, Any]) -> bool:
