@@ -48,7 +48,9 @@ if major != 1:
   "attribution_note": null,
   "notes": [],
   "stacks": [ ],
-  "findings": [ ]
+  "findings": [ ],
+  "accepted": [ ],
+  "unused_acceptances": [ ]
 }
 ```
 
@@ -66,6 +68,8 @@ if major != 1:
 | `min_severity` | string | The threshold in effect. |
 | `attribution_note` | string \| null | One sentence when attribution was skipped or degraded. |
 | `notes` | string[] | Config warnings and other non-fatal things. |
+| `accepted` | object[] | Findings with an acceptance in force. Same shape as `findings`. Added in 1.1. |
+| `unused_acceptances` | object[] | Acceptance entries whose drift is gone. Added in 1.1. |
 
 ## `summary`
 
@@ -78,7 +82,8 @@ The numbers, so a consumer doesn't have to count arrays.
   "stacks_drifted": 3,
   "stacks_failed": 1,
   "findings_total": 7,
-  "findings_reported": 7,
+  "findings_reported": 6,
+  "findings_accepted": 1,
   "findings_ignored": 2,
   "by_severity": { "critical": 3, "high": 0, "medium": 3, "low": 1 },
   "exit_code": 2
@@ -86,9 +91,13 @@ The numbers, so a consumer doesn't have to count arrays.
 ```
 
 `findings_total` counts everything found; `findings_reported` counts what
-cleared `min_severity`. `findings_ignored` is what `.crosswindignore`
-suppressed — reported rather than hidden, so a consumer can tell "clean" from
-"quiet".
+cleared `min_severity` and has no acceptance in force. `findings_accepted`
+(added in 1.1) counts what cleared `min_severity` and does.
+`findings_ignored` is what `.crosswindignore` suppressed — reported rather
+than hidden, so a consumer can tell "clean" from "quiet".
+
+`by_severity` and `exit_code` are about `findings_reported` only. Accepted
+drift is in neither.
 
 `by_severity` always has all four keys, including zeros, so a chart never
 gaps.
@@ -128,13 +137,16 @@ problems here."** It means nothing was read.
 ## `findings`
 
 The top-level `findings` array holds everything at or above
-`min_severity`, across all stacks, most severe first. Each stack's own
-`findings` array holds its own, unfiltered by the threshold — so the top
-level is what to report and the per-stack lists are the full picture.
+`min_severity` that has no acceptance in force, across all stacks, most
+severe first. Accepted findings are in [`accepted`](#accepted). Each stack's
+own `findings` array holds its own, unfiltered by the threshold and including
+the accepted ones — so the top level is what to act on and the per-stack
+lists are the full picture.
 
 ```json
 {
   "id": "infra/prod/network::aws_security_group.api",
+  "fingerprint": "3f9a1c2e7b10",
   "stack": "infra/prod/network",
   "address": "aws_security_group.api",
   "resource_type": "aws_security_group",
@@ -148,7 +160,8 @@ level is what to report and the per-stack lists are the full picture.
   "recommendation_reason": "Revert unless this was a deliberate, reviewed change.",
   "changes": [ ],
   "attribution": { },
-  "cost": null
+  "cost": null,
+  "acceptance": null
 }
 ```
 
@@ -164,6 +177,7 @@ level is what to report and the per-stack lists are the full picture.
 | `severity` | string | `critical`, `high`, `medium` or `low`. |
 | `severity_rule` | string | The rule id from `severity.yml` that scored it. Always present. |
 | `recommendation` | string | `revert`, `update_code` or `investigate`. Crosswind never performs any of them. |
+| `acceptance` | object \| null | Set when an entry in `.crosswind-accept.yml` names this resource, whether or not it still holds. See [below](#acceptance). Added in 1.1. |
 
 `drift_kind: deleted` means the refresh could not find the resource, so it
 has dropped out of state — **not** that Terraform wants to delete anything.
@@ -273,6 +287,73 @@ a calculator, and always says the number is an upper bound. If you render
 `monthly_usd`, render `basis` with it — a number without its arithmetic is a
 number nobody can check.
 
+### `acceptance`
+
+`null` unless an entry in `.crosswind-accept.yml` names the resource. Added
+in 1.1. See [`acceptances.md`](acceptances.md).
+
+```json
+{
+  "status": "active",
+  "reason": "Partner cutover, see OPS-412",
+  "owner": "dmitri",
+  "expires": "2027-01-15",
+  "days_left": 39,
+  "fingerprint": "3f9a1c2e7b10",
+  "source": ".crosswind-accept.yml"
+}
+```
+
+| Key | Type | Notes |
+|---|---|---|
+| `status` | string | `active`, `expired` or `changed`. Only `active` keeps a finding out of the count. |
+| `reason` | string | As written in the file. |
+| `owner` | string \| null | |
+| `expires` | string | `YYYY-MM-DD`. The last day it holds. |
+| `days_left` | number | Counted from the UTC date the scan started. `0` on the last day, negative once it has passed. |
+| `fingerprint` | string \| null | The fingerprint the entry is pinned to. `null` when it is not pinned. |
+| `source` | string | The file the entry came from, relative to the scan root. |
+
+`changed` means the entry is pinned and the finding's `fingerprint` is no
+longer the one it names: the drift is not what was accepted.
+
+A finding in the top-level `findings` array can have a non-null `acceptance`.
+Its status is then `expired` or `changed`, and it is counted.
+
+## `accepted`
+
+Findings at or above `min_severity` whose `acceptance.status` is `active`.
+Each has the same shape as an entry in `findings`. They are in their stack's
+`findings` array too, and they are not in the top-level `findings` array, so
+the two top-level arrays never overlap. Added in 1.1.
+
+**A consumer that diffs the top-level `findings` array between runs will see
+a finding disappear when it is accepted.** That is not a fix. Read both
+arrays, or use `crosswind compare`, which does.
+
+## `unused_acceptances`
+
+Entries in `.crosswind-accept.yml` that matched no finding, in stacks that
+were checked. The drift they were written for is gone, so they can be
+deleted. Added in 1.1.
+
+```json
+{
+  "id": "infra/prod/network::aws_security_group.api",
+  "stack": "infra/prod/network",
+  "address": "aws_security_group.api",
+  "reason": "Partner cutover, see OPS-412",
+  "owner": "dmitri",
+  "expires": "2027-01-15",
+  "fingerprint": "3f9a1c2e7b10",
+  "source": ".crosswind-accept.yml",
+  "position": 1
+}
+```
+
+`position` counts entries in `source` from one. An entry for a stack that
+failed or was not scanned is never listed here: nobody looked.
+
 ## Comparing two runs
 
 `id` is stable across runs, so two reports can be lined up. Use
@@ -286,20 +367,20 @@ crosswind compare monday.json friday.json --format json
 
 `compare` reads any `1.x` report and refuses anything else, including a file
 that is not a Crosswind report at all. Its own output is versioned separately
-(`schema_version: 1.0`) and marked `"kind": "comparison"`:
+(`schema_version: 1.1`) and marked `"kind": "comparison"`:
 
 ```json
 {
-  "schema_version": "1.0",
+  "schema_version": "1.1",
   "tool": "crosswind",
   "kind": "comparison",
   "before": { "source": "monday.json", "generated_at": "...", "account": "...",
-              "min_severity": "low", "schema_version": "1.0",
+              "min_severity": "low", "schema_version": "1.1",
               "stacks_scanned": 5, "stacks_failed": 1 },
   "after":  { },
   "fail_threshold": "low",
   "summary": {
-    "new": 1, "changed": 2, "worsened": 1, "persisting": 4,
+    "new": 1, "changed": 2, "worsened": 1, "lapsed": 0, "persisting": 4,
     "resolved": 1, "unverified": 1,
     "stacks_failed": 0, "stacks_recovered": 1,
     "stacks_missing": 0, "stacks_added": 0,
@@ -322,6 +403,8 @@ Each entry:
 | `severity` | string | Most recent severity. |
 | `severity_before` | string \| null | `null` for `new`. |
 | `worsened` | bool | `changed` and the severity went up. |
+| `accepted` | bool | The later report has it with an acceptance in force. Added in 1.1. |
+| `lapsed` | bool | Accepted in the earlier report and counted in the later one. Added in 1.1. |
 | `reason` | string \| null | Set for `unverified` only. See below. |
 | `differences` | string[] | For `changed`: short sentences saying what moved. |
 | `before`, `after` | object \| null | The finding exactly as each report recorded it. |
@@ -329,6 +412,12 @@ Each entry:
 Attribution is deliberately not compared. A later run finding a CloudTrail
 event the earlier one missed, or losing one to the 90-day window, does not
 mean the drift moved.
+
+Both the `findings` and the `accepted` arrays of each report are read, so a
+finding that was accepted between the runs is `changed` ("now accepted
+until ...") and never `resolved`. What makes a comparison exit 1 is a `new`,
+`worsened` or `lapsed` entry at or above `--min-severity` whose `accepted` is
+false.
 
 ### Why a finding is `unverified`
 

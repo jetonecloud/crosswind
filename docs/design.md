@@ -222,6 +222,35 @@ same failure mode as reporting a broken stack as clean.
 Ignored findings are counted and shown as a one-line total, never dropped
 without trace.
 
+## Acceptances
+
+An ignore rule answers "is this drift worth reporting?" with no, for ever.
+That is the right answer for an autoscaling group's capacity and the wrong
+one for a security group somebody opened for a partner until January. Teams
+used ignore rules for the second case anyway, because the alternative was a
+scan that failed every morning.
+
+`.crosswind-accept.yml` holds decisions about the second case. An entry
+names one resource in one stack, carries a reason and an expiry no more than
+a year away, and can be pinned to the fingerprint of the drift that was
+reviewed. While it holds, the finding is in every report in a section of its
+own and is left out of the severity counts and the exit code. When the date
+passes or a pinned entry's drift changes, it is an ordinary finding again
+and says why.
+
+Acceptances are attached last, to finished findings. An accepted finding is
+parsed, scored, priced and attributed exactly like any other, so turning the
+file off with `--no-acceptances` changes which list a finding is in and
+nothing else about it.
+
+The fingerprint is a hash of the drift kind and every `(path, before,
+after)`. Severity, attribution and cost are left out: they are opinions
+about the drift, and a rule edit should not make accepted drift look new.
+
+`crosswind accept` prints an entry and writes nothing, for the same reason
+`--print-default-ignores` does. Details are in
+[`acceptances.md`](acceptances.md).
+
 ## Attribution
 
 CloudTrail `LookupEvents`, and its limits drive the whole design:

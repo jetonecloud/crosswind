@@ -1,11 +1,12 @@
 # Configuration
 
-Three files, all optional, all read from the repository you are scanning.
+Four files, all optional, all read from the repository you are scanning.
 
 | File | What it does |
 |---|---|
 | `.crosswind.yml` | Settings and severity overrides |
-| `.crosswindignore` | Drift you have already decided about |
+| `.crosswindignore` | Drift that is expected and should not be reported |
+| `.crosswind-accept.yml` | Drift that is known and accepted until a date — see [acceptances](acceptances.md) |
 | `.terraform.lock.hcl` | Not ours, but required — see [installation](installation.md) |
 
 Precedence, most important first: **a command-line flag**, then **the config
@@ -37,6 +38,10 @@ output_dir: reports
 
 # Set false to skip CloudTrail entirely. Default: true.
 attribution: true
+
+# Set false to disregard .crosswind-accept.yml, so accepted drift counts
+# like any other. Default: true.
+acceptances: true
 
 # How far back to look for a CloudTrail event, in hours. Default: 336 (14
 # days). Clamped to CloudTrail's 90-day retention, because asking for more
@@ -187,7 +192,27 @@ silently hiding findings you never opted out of.
 Pair each ignore with a `lifecycle { ignore_changes = [...] }` in the
 Terraform itself, or the next apply will fight whatever is changing it.
 
-## Ignore vs. severity: which to use
+## `.crosswind-accept.yml`
+
+For drift that is wrong, known, and not being fixed today. Each entry names
+one resource, gives a reason, and ends on a date:
+
+```yaml
+accepted:
+  - stack: infra/prod/network
+    address: aws_security_group.api
+    fingerprint: "3f9a1c2e7b10"
+    reason: Partner cutover, see OPS-412
+    owner: dmitri
+    expires: 2027-01-15
+```
+
+The finding stays in every report but does not count towards the exit code
+until the date passes or the drift changes. `crosswind accept` prints an
+entry from a JSON report. The file format, pinning and what happens when an
+acceptance lapses are in [`acceptances.md`](acceptances.md).
+
+## Ignore vs. severity vs. acceptance: which to use
 
 A useful distinction, and getting it wrong is how a report becomes noise:
 
@@ -196,6 +221,8 @@ A useful distinction, and getting it wrong is how a report becomes noise:
   what autoscaling does.
 - **A severity override** is for drift that matters *less* than we scored it.
   You still want to see it; you just don't want it at the top.
+- **An acceptance** is for drift that is *wrong and known*. It will be fixed,
+  not today, and somebody has put a name and a date on that.
 
 If you find yourself ignoring something because it is noisy rather than
 expected, a severity override is usually the better answer — and if a shipped
@@ -218,6 +245,7 @@ crosswind scan \
   --var-file shared.tfvars \
   --region eu-west-1 \
   --binary tofu \
+  --no-acceptances \
   --role-arn arn:aws:iam::111111111111:role/CrosswindReadOnlyRole
 ```
 

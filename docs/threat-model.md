@@ -28,7 +28,8 @@ is the reasoning.
 
 **Not trusted, and defended against:**
 
-- `.crosswind.yml` and `.crosswindignore` contents, as *data*
+- `.crosswind.yml`, `.crosswindignore` and `.crosswind-accept.yml` contents,
+  as *data*
 - Attribute values from state, including names and tags
 - CloudTrail event contents
 - Terraform's stdout and stderr
@@ -58,6 +59,27 @@ The mis-scoring risk is why severity is never the only signal: the raw
 `changes` are in the report regardless, and `severity_rule` names the rule
 that scored it — so an override hiding something is visible to anyone reading
 the finding.
+
+### Someone commits an acceptance to hide drift
+
+`.crosswind-accept.yml` also comes from the repository being scanned. An
+entry there stops a finding counting towards the exit code, so anyone who can
+merge a change to that file can turn a failing scan green.
+
+| Attempt | Outcome |
+|---|---|
+| Accept a critical finding | **Possible**, and visible. The finding is in every report with the reason, the owner and the date. It is in the JSON under `accepted`. |
+| Accept everything with a glob | **Rejected.** An address containing `*` or `?` is not applied. One entry names one resource in one stack. |
+| Accept it for ten years | **Rejected.** An expiry more than 365 days away is not applied. |
+| Accept it without saying why | **Rejected.** An entry with no `reason` or no `expires` is not applied. |
+| Accept one change, then make a worse one | **Counts again**, if the entry is pinned. `crosswind accept` pins by default. An unpinned entry covers later drift on the same resource, and says so when it is written. |
+| A malformed file | Nothing in it applies, and the report says so. `yaml.safe_load`, as for the config file. |
+
+What is left is the same residual risk as an ignore rule, made smaller: the
+decision is in version control, it is in the report, and it ends. If the
+people who can change the repository are not the people who should decide
+what drift is acceptable, run the scan that matters with `--no-acceptances`.
+A command-line flag is a decision made outside the repo.
 
 ### Someone puts markup in a resource name or tag
 
@@ -205,6 +227,7 @@ Accepted, and listed so nobody is surprised:
 |---|---|
 | A malicious configuration can execute code via `plan` | Inherent to Terraform. Documented prominently. |
 | A malicious `.crosswind.yml` can mis-score a finding | Bounded: the raw diff is still shown and the rule is named. |
+| Whoever can change `.crosswind-accept.yml` can stop a finding failing the build | Bounded: one named resource, a required reason, at most 365 days, and still shown in every report. `--no-acceptances` disregards the file. |
 | A report leaks infrastructure structure | Inherent to the product. Short artifact retention, `.gitignore` entries. |
 | The refresh IAM policy is broad | Inherent to refreshing. [`iam/README.md`](../iam/README.md) documents what it can read and how to narrow it. |
 | `cloudtrail:LookupEvents` cannot be resource-scoped | AWS does not support it. `--no-attribution` is the alternative. |

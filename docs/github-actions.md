@@ -253,6 +253,25 @@ steps:
 green for the twenty that were there yesterday. A finding that vanished
 because its stack failed is listed as "not verified", never as resolved.
 
+### Known drift that should not fail the run
+
+Commit a `.crosswind-accept.yml` next to the stacks. Each entry names one
+resource, a reason and an end date, and the action needs no input for it:
+accepted drift is listed in the job summary and left out of the exit code
+until the date passes. See [`acceptances.md`](acceptances.md).
+
+To have one job that disregards the file, for example a weekly run that shows
+everything currently being lived with, point it at a config that turns
+acceptances off:
+
+```yaml
+- uses: jetonecloud/crosswind@v0
+  with:
+    path: infra
+    config: .crosswind.weekly.yml    # contains `acceptances: false`
+    fail-on-drift: false
+```
+
 ### Several environments
 
 ```yaml
