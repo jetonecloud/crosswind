@@ -56,19 +56,33 @@ crosswind compare monday.json friday.json
 
 Shows what is new, changed, still there, resolved, or not verified.
 
+## Known drift
+
+Some drift is known and staying for now. Accept it with a reason and an end
+date, and it stops failing the build without leaving the report:
+
+```sh
+crosswind accept friday.json aws_security_group.api \
+  --reason "Partner cutover, OPS-412" --expires 2027-01-15
+```
+
+That prints an entry for `.crosswind-accept.yml`. The finding counts again
+when the date passes or the drift changes. See
+[`docs/acceptances.md`](docs/acceptances.md).
+
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
-| 0 | No drift at or above `--min-severity` |
+| 0 | No drift at or above `--min-severity`, apart from drift you accepted |
 | 1 | Drift found |
 | 2 | A stack could not be checked, or the tool failed |
 
 ## Tuning
 
 Severity rules are in [`docs/severity-rules.md`](docs/severity-rules.md) and
-can be overridden in `.crosswind.yml`. To hide expected drift, such as an
-autoscaling group's `desired_capacity`:
+can be overridden in `.crosswind.yml`. To hide drift that is expected by
+design, such as an autoscaling group's `desired_capacity`:
 
 ```sh
 crosswind scan --print-default-ignores > .crosswindignore
