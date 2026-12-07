@@ -60,6 +60,7 @@ from crosswind.core.findings import (
     Acceptance,
     AcceptanceStatus,
     Finding,
+    drift_fingerprint,
     stack_label,
 )
 
@@ -407,6 +408,89 @@ def render_entry(
     return "\n".join(lines) + "\n"
 
 
+class AcceptError(ValueError):
+    """`crosswind accept` was asked for something it cannot write an entry for."""
+
+
+def findings_in(report: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """Every finding a JSON report recorded, whatever list it ended up in.
+
+    Read from the per-stack lists rather than the top-level one, which only
+    holds what was at or above that run's `--min-severity` and not already
+    accepted. Somebody renewing an acceptance needs to find the finding too.
+    """
+    found: list[Mapping[str, Any]] = []
+    stacks = report.get("stacks")
+    for stack in stacks if isinstance(stacks, list) else []:
+        items = stack.get("findings") if isinstance(stack, dict) else None
+        for item in items if isinstance(items, list) else []:
+            if isinstance(item, dict) and isinstance(item.get("address"), str):
+                found.append(item)
+    return found
+
+
+def select(report: Mapping[str, Any], wanted: str) -> Mapping[str, Any]:
+    """The one finding in `report` that `wanted` names.
+
+    `wanted` is a finding id (`stack::address`) or, when only one stack has
+    that address, the address alone. Anything that matches several findings
+    is refused: an acceptance written for the wrong stack is exactly the
+    mistake this file must not make easy.
+    """
+    findings = findings_in(report)
+    exact = [item for item in findings if item.get("id") == wanted]
+    if len(exact) == 1:
+        return exact[0]
+    by_address = [item for item in findings if item.get("address") == wanted]
+    if len(by_address) == 1:
+        return by_address[0]
+    if len(by_address) > 1:
+        ids = ", ".join(sorted(str(item.get("id")) for item in by_address))
+        raise AcceptError(f"`{wanted}` is in more than one stack. Use the full id: {ids}.")
+    if not findings:
+        raise AcceptError("that report has no findings to accept.")
+    known = ", ".join(sorted(str(item.get("id")) for item in findings)[:8])
+    more = " ..." if len(findings) > 8 else ""
+    raise AcceptError(f"no finding called `{wanted}` in that report. It has: {known}{more}")
+
+
+def fingerprint_of(finding: Mapping[str, Any]) -> str:
+    """A report finding's fingerprint, worked out if the report predates it."""
+    recorded = finding.get("fingerprint")
+    if isinstance(recorded, str) and recorded:
+        return recorded
+    changes = finding.get("changes")
+    rows = [
+        (str(item.get("path")), item.get("before"), item.get("after"))
+        for item in (changes if isinstance(changes, list) else [])
+        if isinstance(item, dict)
+    ]
+    return drift_fingerprint(str(finding.get("drift_kind", "")), rows)
+
+
+def resolve_expiry(expires: str | None, days: int | None, today: date) -> date:
+    """The date an acceptance written today should end, from the two flags."""
+    if expires is not None and days is not None:
+        raise AcceptError("give --expires or --days, not both.")
+    if expires is not None:
+        chosen = _date(expires)
+        if chosen is None:
+            raise AcceptError(f"`{expires}` is not a date. Use YYYY-MM-DD.")
+    else:
+        length = DEFAULT_DAYS if days is None else days
+        if length < 1:
+            raise AcceptError("--days should be at least 1.")
+        chosen = today + timedelta(days=length)
+    if chosen < today:
+        raise AcceptError(f"{chosen.isoformat()} has already passed.")
+    if chosen > today + timedelta(days=MAX_DAYS):
+        raise AcceptError(
+            f"{chosen.isoformat()} is more than {MAX_DAYS} days away. An acceptance "
+            f"has to come up for review; pick a nearer date and renew it."
+        )
+    return chosen
+
+
 def _quote(value: str) -> str:
     # A JSON string is a valid YAML double-quoted scalar.
     return json.dumps(value, ensure_ascii=False)
@@ -466,6 +550,7 @@ def describe(acceptance: Mapping[str, Any] | Acceptance) -> str:
 
 __all__ = [
     "ACCEPT_FILENAME",
+    "AcceptError",
     "DEFAULT_DAYS",
     "EXPIRING_SOON_DAYS",
     "MAX_DAYS",
@@ -474,8 +559,12 @@ __all__ = [
     "Outcome",
     "attach",
     "describe",
+    "findings_in",
+    "fingerprint_of",
     "judge",
     "load",
     "parse",
     "render_entry",
+    "resolve_expiry",
+    "select",
 ]

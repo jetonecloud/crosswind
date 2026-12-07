@@ -1,4 +1,4 @@
-"""The command line: `demo`, `scan`, `compare`, `doctor`, `version`.
+"""The command line: `demo`, `scan`, `compare`, `accept`, `doctor`, `version`.
 
 This module owns all the I/O. Everything under `core/` returns values; the
 CLI is the only place that prints, writes a file, or chooses an exit code.
@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Callable, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
 
@@ -28,6 +29,7 @@ import click
 import typer
 
 from crosswind import __version__
+from crosswind.core import accept as accept_module
 from crosswind.core import compare as compare_module
 from crosswind.core import config as config_module
 from crosswind.core import discover as discover_module
@@ -503,6 +505,102 @@ def compare(
         stem=COMPARE_STEM,
     )
     raise typer.Exit(result.exit_code)
+
+
+@app.command()
+def accept(
+    report: Annotated[
+        Path,
+        typer.Argument(
+            metavar="REPORT.json",
+            help="A `scan --format json` report that has the finding in it.",
+            show_default=False,
+        ),
+    ],
+    findings: Annotated[
+        list[str],
+        typer.Argument(
+            metavar="FINDING...",
+            help="Finding id (stack::address), or just the address if only one stack has it.",
+            show_default=False,
+        ),
+    ],
+    reason: Annotated[
+        str,
+        typer.Option("--reason", "-r", help="Why this drift is being accepted. Required."),
+    ],
+    expires: Annotated[
+        str | None,
+        typer.Option("--expires", help="Last day it holds, as YYYY-MM-DD."),
+    ] = None,
+    days: Annotated[
+        int | None,
+        typer.Option(
+            "--days",
+            help=f"Days from today instead of a date. Default {accept_module.DEFAULT_DAYS}.",
+        ),
+    ] = None,
+    owner: Annotated[
+        str | None,
+        typer.Option("--owner", help="Who is accepting it."),
+    ] = None,
+    unpinned: Annotated[
+        bool,
+        typer.Option(
+            "--unpinned",
+            help="Leave the fingerprint out, so later changes to the resource are covered too.",
+        ),
+    ] = False,
+    new_file: Annotated[
+        bool,
+        typer.Option("--new-file", help="Print a whole file, with the `accepted:` line."),
+    ] = False,
+) -> None:
+    """Print a `.crosswind-accept.yml` entry for known drift. Writes nothing.
+
+    Accepted drift stays in every report but stops counting towards the exit
+    code, until the date passes or the drift changes. Paste the entry under
+    `accepted:` in `.crosswind-accept.yml` at the directory you scan, and
+    commit it so the decision is reviewed like any other change.
+    """
+    today = datetime.now(UTC).date()
+    try:
+        loaded = compare_module.load_report(report)
+        if not reason.strip():
+            raise accept_module.AcceptError("--reason cannot be empty.")
+        until = accept_module.resolve_expiry(expires, days, today)
+        chosen = [accept_module.select(loaded.data, wanted) for wanted in findings]
+    except (compare_module.CompareError, accept_module.AcceptError) as exc:
+        _err(f"crosswind: {exc}")
+        raise typer.Exit(EXIT_ERROR) from exc
+
+    if new_file:
+        click.echo("# Drift accepted for a while, on the record. See docs/acceptances.md.")
+        click.echo("accepted:")
+    for item in chosen:
+        click.echo(
+            accept_module.render_entry(
+                stack=str(item.get("stack", "")),
+                address=str(item["address"]),
+                reason=reason.strip(),
+                expires=until,
+                fingerprint=None if unpinned else accept_module.fingerprint_of(item),
+                owner=owner.strip() if owner and owner.strip() else None,
+            ),
+            nl=False,
+        )
+
+    _err("")
+    for item in chosen:
+        _err(
+            f"{item.get('id')} ({item.get('severity', 'unknown')}) will not count "
+            f"until {until.isoformat()}."
+        )
+    if not new_file:
+        _err(f"Paste under `accepted:` in {accept_module.ACCEPT_FILENAME} and commit it.")
+    if unpinned:
+        _err("Unpinned: any later drift on the same resource is accepted too.")
+    raise typer.Exit(0)
 
 
 def _validate_formats(requested: Sequence[str], available: Sequence[str] = FORMATS) -> list[str]:

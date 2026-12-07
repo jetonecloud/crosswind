@@ -629,3 +629,137 @@ def test_compare_reads_what_demo_writes(tmp_path: Path) -> None:
     # The demo fixture has a stack that could not be checked.
     assert result.exit_code == EXIT_ERROR
     assert "COULD NOT CHECK" in result.stdout
+
+
+# --- accept -------------------------------------------------------------
+
+
+def _scanned(tmp_path: Path, tf, *names: str) -> Path:
+    """Scan some drifted stacks and save the JSON report."""
+    for name in names:
+        make_stack(tmp_path, name)
+    tf({name: drift_payload() for name in names})
+    result = invoke("scan", "--path", str(tmp_path), "--no-attribution", "-f", "json")
+    assert result.exit_code == EXIT_DRIFT, result.output
+    report = tmp_path / "report.json"
+    report.write_text(result.stdout, encoding="utf-8")
+    return report
+
+
+def test_accept_prints_an_entry_and_writes_nothing(tmp_path: Path, tf) -> None:
+    report = _scanned(tmp_path, tf, "prod")
+    before = sorted(path.name for path in tmp_path.rglob("*"))
+
+    result = invoke(
+        "accept", str(report), "aws_security_group.web", "--reason", "OPS-412", "--owner", "dmitri"
+    )
+
+    assert result.exit_code == 0, result.output
+    assert result.stdout.startswith('  - stack: "prod"\n    address: "aws_security_group.web"\n')
+    assert 'reason: "OPS-412"' in result.stdout
+    assert 'owner: "dmitri"' in result.stdout
+    assert "fingerprint:" in result.stdout
+    assert "accepted:" not in result.stdout, "entries only, so it can be appended to a file"
+    assert "will not count until" in result.stderr
+    assert sorted(path.name for path in tmp_path.rglob("*")) == before
+
+
+def test_what_accept_prints_is_honoured_by_the_next_scan(tmp_path: Path, tf) -> None:
+    report = _scanned(tmp_path, tf, "prod")
+    entry = invoke(
+        "accept", str(report), "prod::aws_security_group.web", "-r", "OPS-412", "--new-file"
+    )
+    assert entry.stdout.splitlines()[1] == "accepted:"
+    (tmp_path / ".crosswind-accept.yml").write_text(entry.stdout, encoding="utf-8")
+
+    result = invoke("scan", "--path", str(tmp_path), "--no-attribution", "-f", "json")
+
+    assert result.exit_code == EXIT_CLEAN, result.output
+    payload = json.loads(result.stdout)
+    assert payload["summary"]["findings_accepted"] == 1
+    assert payload["accepted"][0]["acceptance"]["reason"] == "OPS-412"
+    assert payload["notes"] == []
+
+
+def test_no_acceptances_flag_counts_accepted_drift_again(tmp_path: Path, tf) -> None:
+    report = _scanned(tmp_path, tf, "prod")
+    entry = invoke("accept", str(report), "aws_security_group.web", "-r", "OPS-412", "--new-file")
+    (tmp_path / ".crosswind-accept.yml").write_text(entry.stdout, encoding="utf-8")
+
+    result = invoke(
+        "scan", "--path", str(tmp_path), "--no-attribution", "--no-acceptances", "-f", "json"
+    )
+
+    assert result.exit_code == EXIT_DRIFT
+    assert json.loads(result.stdout)["summary"]["findings_accepted"] == 0
+
+
+def test_accept_refuses_an_address_that_is_in_two_stacks(tmp_path: Path, tf) -> None:
+    report = _scanned(tmp_path, tf, "prod", "dev")
+    result = invoke("accept", str(report), "aws_security_group.web", "-r", "x")
+    assert result.exit_code == EXIT_ERROR
+    assert result.stdout == ""
+    assert "more than one stack" in result.stderr
+    assert "prod::aws_security_group.web" in result.stderr
+
+
+def test_accept_says_what_the_report_has_when_the_finding_is_not_in_it(tmp_path: Path, tf) -> None:
+    report = _scanned(tmp_path, tf, "prod")
+    result = invoke("accept", str(report), "aws_s3_bucket.nope", "-r", "x")
+    assert result.exit_code == EXIT_ERROR
+    assert "no finding called `aws_s3_bucket.nope`" in result.stderr
+    assert "prod::aws_security_group.web" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("flags", "message"),
+    [
+        (["--expires", "2020-01-01"], "has already passed"),
+        (["--expires", "soon"], "is not a date"),
+        (["--days", "400"], "more than 365 days"),
+        (["--days", "0"], "at least 1"),
+        (["--days", "5", "--expires", "2099-01-01"], "not both"),
+    ],
+)
+def test_accept_refuses_a_bad_expiry(tmp_path: Path, tf, flags: list[str], message: str) -> None:
+    report = _scanned(tmp_path, tf, "prod")
+    result = invoke("accept", str(report), "aws_security_group.web", "-r", "x", *flags)
+    assert result.exit_code == EXIT_ERROR
+    assert result.stdout == ""
+    assert message in result.stderr
+
+
+def test_accept_needs_a_reason(tmp_path: Path, tf) -> None:
+    report = _scanned(tmp_path, tf, "prod")
+    assert invoke("accept", str(report), "aws_security_group.web").exit_code != 0
+    blank = invoke("accept", str(report), "aws_security_group.web", "-r", "  ")
+    assert blank.exit_code == EXIT_ERROR
+    assert "--reason cannot be empty" in blank.stderr
+
+
+def test_accept_unpinned_leaves_the_fingerprint_out_and_says_what_that_means(
+    tmp_path: Path, tf
+) -> None:
+    report = _scanned(tmp_path, tf, "prod")
+    result = invoke("accept", str(report), "aws_security_group.web", "-r", "x", "--unpinned")
+    assert result.exit_code == 0
+    assert "fingerprint" not in result.stdout
+    assert "any later drift on the same resource is accepted too" in result.stderr
+
+
+def test_accept_works_on_a_report_written_before_fingerprints(tmp_path: Path) -> None:
+    old = _scan_report([], when="2026-11-03T09:00:00+00:00")
+    old["stacks"][0]["findings"] = [_finding("aws_s3_bucket.a")]
+    path = tmp_path / "old.json"
+    path.write_text(json.dumps(old), encoding="utf-8")
+    result = invoke("accept", str(path), "aws_s3_bucket.a", "-r", "x")
+    assert result.exit_code == 0, result.output
+    assert 'fingerprint: "' in result.stdout
+
+
+def test_accept_rejects_a_file_that_is_not_a_report(tmp_path: Path) -> None:
+    path = tmp_path / "nope.json"
+    path.write_text("{}", encoding="utf-8")
+    result = invoke("accept", str(path), "x.y", "-r", "x")
+    assert result.exit_code == EXIT_ERROR
+    assert "not a Crosswind report" in result.stderr
