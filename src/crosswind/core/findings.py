@@ -21,7 +21,7 @@ import hashlib
 import json
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from enum import Enum
 from pathlib import Path
 from typing import Any
@@ -265,6 +265,64 @@ class CostEstimate:
         }
 
 
+class AcceptanceStatus(Enum):
+    """Where an acceptance stands against the drift it was written for."""
+
+    #: In date and, if it was pinned, the drift is still the one accepted.
+    #: The only status that keeps a finding out of the count.
+    ACTIVE = "active"
+    #: Its date has passed. The finding counts again.
+    EXPIRED = "expired"
+    #: The drift is no longer the drift that was accepted. Somebody agreed
+    #: to one change; this is a different one, and it counts.
+    CHANGED = "changed"
+
+    @property
+    def label(self) -> str:
+        return self.value
+
+
+@dataclass(frozen=True)
+class Acceptance:
+    """Somebody's decision to live with this drift for a while.
+
+    Not an ignore rule. An ignore rule says "this is not drift worth
+    reporting"; an acceptance says "this is drift, we know, and here is who
+    decided, why, and until when". So it always carries a reason and a date,
+    the finding stays in every report, and the moment the date passes or the
+    drift moves it goes back to being an ordinary finding.
+    """
+
+    status: AcceptanceStatus
+    reason: str
+    #: The last day it holds. The finding counts again the day after.
+    expires: date
+    #: Days until `expires`, counted from the day of the scan. Zero on the
+    #: last day, negative once it has passed.
+    days_left: int
+    owner: str | None = None
+    #: The fingerprint the acceptance was pinned to, or `None` when it was
+    #: written without one and so covers whatever drift the resource has.
+    fingerprint: str | None = None
+    #: The file the entry came from, relative to the scan root.
+    source: str | None = None
+
+    @property
+    def active(self) -> bool:
+        return self.status is AcceptanceStatus.ACTIVE
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "status": self.status.value,
+            "reason": self.reason,
+            "owner": self.owner,
+            "expires": self.expires.isoformat(),
+            "days_left": self.days_left,
+            "fingerprint": self.fingerprint,
+            "source": self.source,
+        }
+
+
 #: Hex characters kept from the digest. Twelve is 48 bits: this tells two
 #: states of one resource apart, it does not have to resist an attacker.
 FINGERPRINT_LENGTH = 12
@@ -327,10 +385,18 @@ class Finding:
     provider: str | None = None
     region: str | None = None
     cost: CostEstimate | None = None
+    #: Set when an entry in `.crosswind-accept.yml` names this resource,
+    #: whether or not it still holds. `None` means nobody has accepted it.
+    acceptance: Acceptance | None = None
 
     @property
     def id(self) -> str:
         return f"{self.stack}::{self.address}"
+
+    @property
+    def accepted(self) -> bool:
+        """Is an acceptance in force? Expired and outdated ones do not count."""
+        return self.acceptance is not None and self.acceptance.active
 
     @property
     def fingerprint(self) -> str:
@@ -367,6 +433,7 @@ class Finding:
             "changes": [change.to_dict() for change in self.changes],
             "attribution": self.attribution.to_dict(),
             "cost": self.cost.to_dict() if self.cost else None,
+            "acceptance": self.acceptance.to_dict() if self.acceptance else None,
         }
 
 
