@@ -40,6 +40,7 @@ KNOWN_KEYS = frozenset(
         "formats",
         "output_dir",
         "attribution",
+        "acceptances",
         "var_files",
         "region",
         "binary",
@@ -84,6 +85,10 @@ class Config:
     formats: tuple[str, ...] = DEFAULT_FORMATS
     output_dir: Path | None = None
     attribution: bool = True
+    #: Whether `.crosswind-accept.yml` is honoured. Off means accepted drift
+    #: is reported and counted like any other, which is how to see the whole
+    #: picture or to stop a repository's own file deciding what fails.
+    acceptances: bool = True
     exclude: tuple[str, ...] = ()
     var_files: tuple[Path, ...] = ()
     region: str | None = None
@@ -166,6 +171,9 @@ def load(path: Path | None) -> Config:
     if "attribution" in raw:
         config.attribution = bool(raw["attribution"])
 
+    if "acceptances" in raw:
+        config.acceptances = bool(raw["acceptances"])
+
     if "exclude" in raw:
         config.exclude = tuple(str(item) for item in _as_list(raw["exclude"]))
 
@@ -211,6 +219,7 @@ def merge_flags(
     formats: Sequence[str] = (),
     output_dir: Path | None = None,
     no_attribution: bool = False,
+    no_acceptances: bool = False,
     exclude: Sequence[str] = (),
     var_files: Sequence[Path] = (),
     region: str | None = None,
@@ -232,6 +241,8 @@ def merge_flags(
         config.output_dir = output_dir
     if no_attribution:
         config.attribution = False
+    if no_acceptances:
+        config.acceptances = False
     if exclude:
         config.exclude = tuple(config.exclude) + tuple(exclude)
     if var_files:

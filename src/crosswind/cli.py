@@ -307,6 +307,13 @@ def scan(
             help="Skip CloudTrail entirely. Every finding will say unknown.",
         ),
     ] = False,
+    no_acceptances: Annotated[
+        bool,
+        typer.Option(
+            "--no-acceptances",
+            help="Disregard .crosswind-accept.yml. Accepted drift counts like any other.",
+        ),
+    ] = False,
     config: Annotated[
         Path | None,
         typer.Option("--config", help="Config file. Defaults to the nearest .crosswind.yml."),
@@ -343,6 +350,7 @@ def scan(
             formats=formats or (),
             output_dir=output_dir,
             no_attribution=no_attribution,
+            no_acceptances=no_acceptances,
             exclude=exclude or (),
             var_files=var_file or (),
             region=region,

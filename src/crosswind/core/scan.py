@@ -28,10 +28,11 @@ import time
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
+from crosswind.core import accept as accept_module
 from crosswind.core import cost as cost_module
 from crosswind.core import ignore as ignore_module
 from crosswind.core.attribution.lookup import Lookup, NullLookup
@@ -90,6 +91,8 @@ class Report:
     #: say so once instead of on every finding.
     attribution_note: str | None = None
     config_source: str | None = None
+    #: Acceptance entries whose drift is gone, so somebody can delete them.
+    unused_acceptances: tuple[accept_module.Entry, ...] = ()
 
     @property
     def findings(self) -> tuple[Finding, ...]:
@@ -98,9 +101,29 @@ class Report:
 
     @property
     def reportable(self) -> tuple[Finding, ...]:
-        """Findings at or above the threshold."""
+        """Findings at or above the threshold that nobody has accepted.
+
+        These are what the exit code and the severity counts are about. An
+        acceptance that has expired, or was written for different drift, does
+        not keep a finding out of here.
+        """
         return tuple(
-            finding for finding in self.findings if finding.severity.at_least(self.min_severity)
+            finding
+            for finding in self.findings
+            if finding.severity.at_least(self.min_severity) and not finding.accepted
+        )
+
+    @property
+    def accepted(self) -> tuple[Finding, ...]:
+        """Findings at or above the threshold with an acceptance in force.
+
+        Still drift, still in every report, in a section of their own. Not
+        counted towards the exit code until the acceptance lapses.
+        """
+        return tuple(
+            finding
+            for finding in self.findings
+            if finding.severity.at_least(self.min_severity) and finding.accepted
         )
 
     @property
@@ -160,6 +183,7 @@ class Report:
                 "stacks_failed": len(self.failed_stacks),
                 "findings_total": len(self.findings),
                 "findings_reported": len(self.reportable),
+                "findings_accepted": len(self.accepted),
                 "findings_ignored": self.ignored_total,
                 "by_severity": self.counts,
                 "exit_code": self.exit_code,
@@ -168,6 +192,8 @@ class Report:
             "notes": list(self.notes),
             "stacks": [stack.to_dict() for stack in self.stacks],
             "findings": [finding.to_dict() for finding in self.reportable],
+            "accepted": [finding.to_dict() for finding in self.accepted],
+            "unused_acceptances": [entry.to_dict() for entry in self.unused_acceptances],
         }
 
 
@@ -231,6 +257,7 @@ def scan(request: ScanRequest) -> Report:
 
     scans = sorted(scans, key=lambda scanned: scanned.result.path)
     results, attribution_note = _attribute_all(scans, request)
+    results, unused, acceptance_notes = _accept_all(results, request, started.date())
 
     return Report(
         stacks=tuple(results),
@@ -240,10 +267,57 @@ def scan(request: ScanRequest) -> Report:
         binary=request.binary.label,
         account=request.account,
         identity=request.identity,
-        notes=request.notes,
+        notes=request.notes + acceptance_notes,
         attribution_note=attribution_note,
         config_source=request.config.source,
+        unused_acceptances=unused,
     )
+
+
+def _accept_all(
+    results: Sequence[StackResult], request: ScanRequest, today: date
+) -> tuple[list[StackResult], tuple[accept_module.Entry, ...], tuple[str, ...]]:
+    """Attach acceptances to the findings they name.
+
+    Runs last, on finished findings, because an acceptance is a decision
+    about a result and has no business changing how the result was reached:
+    an accepted finding is scored and attributed exactly like any other.
+
+    `today` is the UTC date the scan started, so a run that crosses midnight
+    does not judge half its stacks against a different day.
+    """
+    if not request.config.acceptances:
+        return list(results), (), ()
+
+    labelled = [(stack_label(stack.path, request.root), stack.path) for stack in request.stacks]
+    loaded = accept_module.load(labelled, request.root, today=today)
+    notes = list(loaded.problems)
+    if not loaded.entries:
+        return list(results), (), tuple(notes)
+
+    checked = [result.path for result in results if result.ok]
+    everything = [finding for result in results for finding in result.findings]
+    outcome = accept_module.attach(everything, loaded.entries, today, checked_stacks=checked)
+
+    by_stack: dict[str, list[Finding]] = {}
+    for finding in outcome.findings:
+        by_stack.setdefault(finding.stack, []).append(finding)
+    updated = [
+        replace(result, findings=tuple(by_stack.get(result.path, ())))
+        if result.findings
+        else result
+        for result in results
+    ]
+
+    if outcome.unused:
+        count = len(outcome.unused)
+        listed = "; ".join(f"{entry.address} ({entry.where})" for entry in outcome.unused[:5])
+        more = f"; and {count - 5} more" if count > 5 else ""
+        notes.append(
+            f"{count} acceptance{'s' if count != 1 else ''} no longer match"
+            f"{'es' if count == 1 else ''} any drift and can be removed: {listed}{more}."
+        )
+    return updated, outcome.unused, tuple(notes)
 
 
 def _scan_stack(stack: Stack, request: ScanRequest) -> _StackScan:

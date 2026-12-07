@@ -386,3 +386,184 @@ def test_a_cost_estimate_is_attached_where_one_is_defensible(tmp_path: Path, fak
     assert cost is not None
     assert cost.monthly_usd > 0
     assert "upper bound" in cost.basis
+
+
+# --- acceptances ---------------------------------------------------------
+
+
+def _accept_file(
+    directory: Path,
+    *,
+    stack: str | None = "prod",
+    address: str = "aws_security_group.web",
+    days: int = 30,
+    fingerprint: str | None = None,
+) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    expires = (datetime.now(UTC) + timedelta(days=days)).date().isoformat()
+    lines = ["accepted:"]
+    lines.append(f"  - address: {address}")
+    if stack is not None:
+        lines.append(f"    stack: {stack}")
+    if fingerprint is not None:
+        lines.append(f'    fingerprint: "{fingerprint}"')
+    lines.append("    reason: Partner cutover, OPS-412")
+    lines.append("    owner: dmitri")
+    lines.append(f"    expires: {expires}")
+    (directory / ".crosswind-accept.yml").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def test_accepted_drift_is_reported_but_does_not_fail_the_run(tmp_path: Path, fake_runner) -> None:
+    fake_runner({"prod": drift_payload()})
+    request = make_request(tmp_path, ["prod"])
+    _accept_file(tmp_path)
+
+    report = scan(request)
+
+    assert report.exit_code == EXIT_CLEAN
+    assert report.reportable == ()
+    (accepted,) = report.accepted
+    assert accepted.acceptance is not None
+    assert accepted.acceptance.reason == "Partner cutover, OPS-412"
+    assert accepted.acceptance.source == ".crosswind-accept.yml"
+    # It is still drift: the stack is not clean, and the finding is not gone.
+    assert [stack.status for stack in report.stacks] == [StackStatus.DRIFTED]
+    assert len(report.findings) == 1
+    assert sum(report.counts.values()) == 0
+
+
+def test_accepted_drift_has_its_own_place_in_the_json(tmp_path: Path, fake_runner) -> None:
+    fake_runner({"prod": drift_payload(), "dev": drift_payload()})
+    request = make_request(tmp_path, ["prod", "dev"])
+    _accept_file(tmp_path)
+
+    payload = scan(request).to_dict()
+
+    assert [item["stack"] for item in payload["findings"]] == ["dev"]
+    assert payload["findings"][0]["acceptance"] is None
+    assert [item["stack"] for item in payload["accepted"]] == ["prod"]
+    assert payload["accepted"][0]["acceptance"]["status"] == "active"
+    assert payload["summary"]["findings_total"] == 2
+    assert payload["summary"]["findings_reported"] == 1
+    assert payload["summary"]["findings_accepted"] == 1
+    assert payload["summary"]["exit_code"] == EXIT_DRIFT
+    assert payload["unused_acceptances"] == []
+
+
+def test_an_expired_acceptance_fails_the_run_again(tmp_path: Path, fake_runner) -> None:
+    fake_runner({"prod": drift_payload()})
+    request = make_request(tmp_path, ["prod"])
+    _accept_file(tmp_path, days=-1)
+
+    report = scan(request)
+
+    assert report.exit_code == EXIT_DRIFT
+    assert report.accepted == ()
+    (finding,) = report.reportable
+    assert finding.acceptance is not None
+    assert finding.acceptance.status.value == "expired"
+
+
+def test_an_acceptance_pinned_to_other_drift_does_not_hold(tmp_path: Path, fake_runner) -> None:
+    fake_runner({"prod": drift_payload()})
+    request = make_request(tmp_path, ["prod"])
+    _accept_file(tmp_path, fingerprint="000000000000")
+
+    report = scan(request)
+
+    assert report.exit_code == EXIT_DRIFT
+    assert report.reportable[0].acceptance is not None
+    assert report.reportable[0].acceptance.status.value == "changed"
+
+
+def test_an_acceptance_pinned_to_this_drift_holds(tmp_path: Path, fake_runner) -> None:
+    fake_runner({"prod": drift_payload()})
+    request = make_request(tmp_path, ["prod"])
+    fingerprint = scan(request).findings[0].fingerprint
+    _accept_file(tmp_path, fingerprint=fingerprint)
+
+    assert scan(request).exit_code == EXIT_CLEAN
+
+
+def test_a_file_in_the_stack_directory_needs_no_stack_key(tmp_path: Path, fake_runner) -> None:
+    fake_runner({"prod": drift_payload(), "dev": drift_payload()})
+    request = make_request(tmp_path, ["prod", "dev"])
+    _accept_file(tmp_path / "prod", stack=None)
+
+    report = scan(request)
+
+    assert [finding.stack for finding in report.accepted] == ["prod"]
+    assert [finding.stack for finding in report.reportable] == ["dev"]
+    assert report.accepted[0].acceptance is not None
+    assert report.accepted[0].acceptance.source == "prod/.crosswind-accept.yml"
+
+
+def test_acceptances_can_be_switched_off(tmp_path: Path, fake_runner) -> None:
+    fake_runner({"prod": drift_payload()})
+    request = make_request(tmp_path, ["prod"], acceptances=False)
+    _accept_file(tmp_path)
+
+    report = scan(request)
+
+    assert report.exit_code == EXIT_DRIFT
+    assert report.accepted == ()
+    assert report.reportable[0].acceptance is None
+
+
+def test_an_acceptance_never_covers_for_a_failed_stack(tmp_path: Path, fake_runner) -> None:
+    fake_runner({"prod": {"_plan_fails": "Error: no credentials"}})
+    request = make_request(tmp_path, ["prod"])
+    _accept_file(tmp_path)
+
+    report = scan(request)
+
+    assert report.exit_code == EXIT_ERROR
+    # And the entry is not called unused: nobody looked.
+    assert report.unused_acceptances == ()
+    assert not any("can be removed" in note for note in report.notes)
+
+
+def test_an_acceptance_whose_drift_is_gone_is_pointed_out(tmp_path: Path, fake_runner) -> None:
+    fake_runner({"prod": CLEAN_PAYLOAD})
+    request = make_request(tmp_path, ["prod"])
+    _accept_file(tmp_path)
+
+    report = scan(request)
+
+    assert report.exit_code == EXIT_CLEAN
+    assert [entry.address for entry in report.unused_acceptances] == ["aws_security_group.web"]
+    (note,) = report.notes
+    assert note.startswith("1 acceptance no longer matches any drift")
+    assert ".crosswind-accept.yml entry 1" in note
+    assert report.to_dict()["unused_acceptances"][0]["id"] == "prod::aws_security_group.web"
+
+
+def test_a_broken_acceptance_is_reported_and_the_finding_still_counts(
+    tmp_path: Path, fake_runner
+) -> None:
+    fake_runner({"prod": drift_payload()})
+    request = make_request(tmp_path, ["prod"])
+    (tmp_path / ".crosswind-accept.yml").write_text(
+        "accepted:\n"
+        "  - stack: prod\n"
+        "    address: aws_security_group.web\n"
+        "    expires: 2027-01-01\n",
+        encoding="utf-8",
+    )
+
+    report = scan(request)
+
+    assert report.exit_code == EXIT_DRIFT
+    assert any("was not applied" in note and "no `reason`" in note for note in report.notes)
+
+
+def test_min_severity_applies_to_accepted_findings_too(tmp_path: Path, fake_runner) -> None:
+    fake_runner({"prod": _tag_drift()})
+    request = make_request(tmp_path, ["prod"], min_severity=Severity.HIGH)
+    _accept_file(tmp_path, address="aws_instance.web")
+
+    report = scan(request)
+
+    assert report.accepted == ()
+    assert report.to_dict()["summary"]["findings_accepted"] == 0

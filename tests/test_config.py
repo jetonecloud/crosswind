@@ -197,6 +197,20 @@ def test_no_attribution_flag_can_only_turn_it_off() -> None:
     assert merge_flags(Config(attribution=True), no_attribution=False).attribution is True
 
 
+def test_acceptances_are_on_by_default_and_a_flag_turns_them_off() -> None:
+    assert Config().acceptances is True
+    assert merge_flags(Config(), no_acceptances=True).acceptances is False
+    assert merge_flags(Config(acceptances=False), no_acceptances=False).acceptances is False
+
+
+def test_acceptances_can_be_turned_off_in_the_config_file(tmp_path: Path) -> None:
+    path = tmp_path / ".crosswind.yml"
+    path.write_text("acceptances: false\n", encoding="utf-8")
+    loaded = load(path)
+    assert loaded.acceptances is False
+    assert loaded.warnings == []
+
+
 def test_exclude_flags_add_to_the_config_rather_than_replacing() -> None:
     """A team's shared excludes should not vanish because someone added one."""
     config = Config(exclude=("from-config",))
