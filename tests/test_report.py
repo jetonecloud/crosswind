@@ -297,6 +297,7 @@ def test_json_includes_every_documented_finding_field() -> None:
         "attribution",
         "cost",
         "acceptance",
+        "location",
     }
     assert set(payload["findings"][0]) == expected
 

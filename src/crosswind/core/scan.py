@@ -44,6 +44,7 @@ from crosswind.core.findings import (
     Attribution,
     Finding,
     Severity,
+    SourceLocation,
     StackResult,
     StackStatus,
     count_by_severity,
@@ -53,6 +54,7 @@ from crosswind.core.findings import (
 from crosswind.core.plan import DriftedResource, MalformedPlan, parse_plan
 from crosswind.core.redact import scrub_text
 from crosswind.core.severity import RuleSet
+from crosswind.core.source import Locator, repository_prefix
 from crosswind.core.terraform import Binary, Runner, TerraformError
 from crosswind.core.workspace import install_handlers, workspace
 
@@ -63,7 +65,7 @@ EXIT_CLEAN = 0
 EXIT_DRIFT = 1
 EXIT_ERROR = 2
 
-SCHEMA_VERSION = "1.1"
+SCHEMA_VERSION = "1.2"
 
 
 @dataclass
@@ -93,6 +95,10 @@ class Report:
     config_source: str | None = None
     #: Acceptance entries whose drift is gone, so somebody can delete them.
     unused_acceptances: tuple[accept_module.Entry, ...] = ()
+    #: The scan root's path inside its git repository: `""` at the top,
+    #: `None` outside one. Locations are relative to the scan root; this is
+    #: what turns them into paths a code host can resolve.
+    source_root: str | None = None
 
     @property
     def findings(self) -> tuple[Finding, ...]:
@@ -175,6 +181,7 @@ class Report:
             "account": self.account,
             "identity": self.identity,
             "config_source": self.config_source,
+            "source_root": self.source_root,
             "min_severity": self.min_severity.value,
             "summary": {
                 "stacks_scanned": len(self.stacks),
@@ -271,6 +278,7 @@ def scan(request: ScanRequest) -> Report:
         attribution_note=attribution_note,
         config_source=request.config.source,
         unused_acceptances=unused,
+        source_root=repository_prefix(request.root),
     )
 
 
@@ -337,7 +345,9 @@ def _scan_stack(stack: Stack, request: ScanRequest) -> _StackScan:
 
             init = runner.init(stack.path)
             if not init.ok:
-                return _failed(label, _init_error(init.stderr or init.stdout), request, started)
+                return _failed(
+                    label, _init_error(init.stderr or init.stdout), request, started, stack.path
+                )
 
             plan_path = space.plan_path(label)
             planned = runner.plan_refresh_only(
@@ -347,25 +357,39 @@ def _scan_stack(stack: Stack, request: ScanRequest) -> _StackScan:
             )
             if not planned.ok:
                 return _failed(
-                    label, scrub_text(planned.stderr or planned.stdout), request, started
+                    label,
+                    scrub_text(planned.stderr or planned.stdout),
+                    request,
+                    started,
+                    stack.path,
                 )
 
             payload = runner.show_plan_json(stack.path, plan_path)
             summary = parse_plan(payload)
 
     except (TerraformError, MalformedPlan) as exc:
-        return _failed(label, scrub_text(str(exc)), request, started)
+        return _failed(label, scrub_text(str(exc)), request, started, stack.path)
     except OSError as exc:
-        return _failed(label, scrub_text(f"Could not read the stack: {exc}"), request, started)
+        return _failed(
+            label, scrub_text(f"Could not read the stack: {exc}"), request, started, stack.path
+        )
     except Exception as exc:  # noqa: BLE001 - see the docstring
         return _failed(
-            label, scrub_text(f"Unexpected error while scanning: {exc!r}"), request, started
+            label,
+            scrub_text(f"Unexpected error while scanning: {exc!r}"),
+            request,
+            started,
+            stack.path,
         )
 
     ignores = ignore_module.load(stack.path, extra_roots=[request.root])
     kept, suppressed = ignore_module.filter_all(summary.drift, ignores)
 
-    findings = tuple(_to_finding(resource, label, request) for resource in kept)
+    locator = Locator(request.root)
+    findings = tuple(
+        _to_finding(resource, label, request, locator.locate(stack.path, resource.address))
+        for resource in kept
+    )
     status = StackStatus.DRIFTED if findings else StackStatus.CLEAN
 
     return _StackScan(
@@ -376,12 +400,18 @@ def _scan_stack(stack: Stack, request: ScanRequest) -> _StackScan:
             binary=f"{request.binary.flavour} v{summary.terraform_version}",
             ignored=suppressed,
             duration_seconds=time.monotonic() - started,
+            source_file=_main_file(stack.path, locator),
         ),
         resources=tuple(kept),
     )
 
 
-def _failed(label: str, error: str, request: ScanRequest, started: float) -> _StackScan:
+def _main_file(path: Path, locator: Locator) -> str | None:
+    location = locator.stack_file(path)
+    return location.file if location else None
+
+
+def _failed(label: str, error: str, request: ScanRequest, started: float, path: Path) -> _StackScan:
     """A stack we could not check. Never clean, never silent."""
     return _StackScan(
         result=StackResult(
@@ -390,6 +420,7 @@ def _failed(label: str, error: str, request: ScanRequest, started: float) -> _St
             error=error,
             binary=request.binary.label,
             duration_seconds=time.monotonic() - started,
+            source_file=_main_file(path, Locator(request.root)),
         )
     )
 
@@ -412,8 +443,13 @@ def _init_error(output: str) -> str:
     return scrubbed
 
 
-def _to_finding(resource: DriftedResource, label: str, request: ScanRequest) -> Finding:
-    """Score and price one drifted resource. Attribution comes later."""
+def _to_finding(
+    resource: DriftedResource,
+    label: str,
+    request: ScanRequest,
+    location: SourceLocation | None = None,
+) -> Finding:
+    """Score, price and place one drifted resource. Attribution comes later."""
     verdict = request.rules.score(resource)
     return Finding(
         stack=label,
@@ -430,6 +466,7 @@ def _to_finding(resource: DriftedResource, label: str, request: ScanRequest) -> 
         provider=resource.provider,
         region=_region_of(resource),
         cost=cost_module.estimate(resource),
+        location=location,
     )
 
 

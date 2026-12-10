@@ -567,3 +567,73 @@ def test_min_severity_applies_to_accepted_findings_too(tmp_path: Path, fake_runn
 
     assert report.accepted == ()
     assert report.to_dict()["summary"]["findings_accepted"] == 0
+
+
+# --- where the drift is declared ------------------------------------------
+
+
+def test_a_finding_points_at_the_block_that_declares_it(tmp_path: Path, fake_runner) -> None:
+    fake_runner({"prod": drift_payload()})
+    request = make_request(tmp_path, ["prod"])
+    (tmp_path / "prod" / "network.tf").write_text(
+        '\n\nresource "aws_security_group" "web" {\n  name = "web"\n}\n'
+    )
+
+    report = scan(request)
+
+    location = report.findings[0].location
+    assert location is not None
+    assert (location.file, location.line, location.precision) == ("prod/network.tf", 3, "resource")
+    assert report.stacks[0].source_file == "prod/main.tf"
+    payload = report.to_dict()
+    assert payload["schema_version"] == "1.2"
+    assert payload["findings"][0]["location"] == {
+        "file": "prod/network.tf",
+        "line": 3,
+        "precision": "resource",
+    }
+
+
+def test_a_finding_whose_block_is_not_found_names_the_stack(tmp_path: Path, fake_runner) -> None:
+    fake_runner({"prod": drift_payload()})
+
+    report = scan(make_request(tmp_path, ["prod"]))
+
+    location = report.findings[0].location
+    assert location is not None
+    assert (location.file, location.precision) == ("prod/main.tf", "stack")
+
+
+def test_a_failed_stack_still_names_its_main_file(tmp_path: Path, fake_runner) -> None:
+    fake_runner({"prod": {"_init_fails": "Error: provider not found"}})
+
+    report = scan(make_request(tmp_path, ["prod"]))
+
+    assert report.stacks[0].status is StackStatus.FAILED
+    assert report.stacks[0].source_file == "prod/main.tf"
+
+
+def test_the_report_knows_where_the_scan_root_sits_in_its_repository(
+    tmp_path: Path, fake_runner
+) -> None:
+    fake_runner({"prod": CLEAN_PAYLOAD})
+    (tmp_path / ".git").mkdir()
+    root = tmp_path / "infra"
+    request = make_request(root, ["prod"])
+
+    report = scan(request)
+
+    assert report.source_root == "infra"
+    assert report.to_dict()["source_root"] == "infra"
+
+
+def test_a_location_never_changes_the_fingerprint(tmp_path: Path, fake_runner) -> None:
+    fake_runner({"prod": drift_payload()})
+    request = make_request(tmp_path, ["prod"])
+    before = scan(request).findings[0].fingerprint
+    (tmp_path / "prod" / "sg.tf").write_text('resource "aws_security_group" "web" {}\n')
+
+    after = scan(request).findings[0]
+
+    assert after.location is not None and after.location.file == "prod/sg.tf"
+    assert after.fingerprint == before

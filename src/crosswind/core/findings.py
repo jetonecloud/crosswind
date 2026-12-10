@@ -410,6 +410,10 @@ class Finding:
     #: Set when an entry in `.crosswind-accept.yml` names this resource,
     #: whether or not it still holds. `None` means nobody has accepted it.
     acceptance: Acceptance | None = None
+    #: The block in the code that declares this resource, when we found it.
+    #: A pointer for the reader, never part of the fingerprint: moving a
+    #: block to another file is not a change to the drift.
+    location: SourceLocation | None = None
 
     @property
     def id(self) -> str:
@@ -456,6 +460,7 @@ class Finding:
             "attribution": self.attribution.to_dict(),
             "cost": self.cost.to_dict() if self.cost else None,
             "acceptance": self.acceptance.to_dict() if self.acceptance else None,
+            "location": self.location.to_dict() if self.location else None,
         }
 
 
@@ -495,6 +500,10 @@ class StackResult:
     #: user can tell the difference between "clean" and "quiet".
     ignored: int = 0
     duration_seconds: float | None = None
+    #: The stack's main configuration file, relative to the scan root. What a
+    #: report points at for something about the stack as a whole, such as a
+    #: stack that could not be checked.
+    source_file: str | None = None
 
     @property
     def ok(self) -> bool:
@@ -507,6 +516,7 @@ class StackResult:
             "error": self.error,
             "binary": self.binary,
             "ignored": self.ignored,
+            "source_file": self.source_file,
             "duration_seconds": (
                 round(self.duration_seconds, 2) if self.duration_seconds is not None else None
             ),
