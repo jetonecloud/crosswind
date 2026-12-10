@@ -323,6 +323,28 @@ class Acceptance:
         }
 
 
+@dataclass(frozen=True)
+class SourceLocation:
+    """Where the code for a drifted resource lives.
+
+    `file` is relative to the scan root, like a stack's path. `precision`
+    says how close we got: `resource` is the block that declares it, `module`
+    the `module` call that creates it when the module's own code is not
+    something we can read, and `stack` only the stack's main file.
+    """
+
+    file: str
+    line: int
+    precision: str = "resource"
+
+    @property
+    def label(self) -> str:
+        return f"{self.file}:{self.line}"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"file": self.file, "line": self.line, "precision": self.precision}
+
+
 #: Hex characters kept from the digest. Twelve is 48 bits: this tells two
 #: states of one resource apart, it does not have to resist an attacker.
 FINGERPRINT_LENGTH = 12
