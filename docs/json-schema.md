@@ -34,7 +34,7 @@ if major != 1:
 
 ```json
 {
-  "schema_version": "1.1",
+  "schema_version": "1.2",
   "tool": "crosswind",
   "generated_at": "2026-11-03T14:30:00+00:00",
   "started_at": "2026-11-03T14:29:48+00:00",
@@ -43,6 +43,7 @@ if major != 1:
   "account": "123456789012",
   "identity": "arn:aws:iam::123456789012:role/CrosswindReadOnlyRole",
   "config_source": "/repo/.crosswind.yml",
+  "source_root": "",
   "min_severity": "low",
   "summary": { },
   "attribution_note": null,
@@ -65,6 +66,7 @@ if major != 1:
 | `account` | string \| null | AWS account ID. `null` without credentials. |
 | `identity` | string \| null | The ARN the scan ran as. Never a credential. |
 | `config_source` | string \| null | Path to the config file used, if any. |
+| `source_root` | string \| null | The scan root's path inside its git repository: `""` at the repository root, `"infra/prod"` below it, `null` outside a repository. Join it to a `location.file` to get a path from the repository root. Added in 1.2. |
 | `min_severity` | string | The threshold in effect. |
 | `attribution_note` | string \| null | One sentence when attribution was skipped or degraded. |
 | `notes` | string[] | Config warnings and other non-fatal things. |
@@ -117,6 +119,7 @@ One entry per stack, including the ones that failed.
   "error": null,
   "binary": "terraform v1.15.8",
   "ignored": 0,
+  "source_file": "infra/prod/network/main.tf",
   "duration_seconds": 3.4,
   "findings": [ ]
 }
@@ -129,7 +132,10 @@ One entry per stack, including the ones that failed.
 | `failed` | **Could not be scanned. Not known to be clean.** |
 
 `error` is set only when `status` is `failed`, and is already scrubbed of
-account IDs. `path` is relative to the scan root.
+account IDs. `path` is relative to the scan root. `source_file` is the stack's
+main configuration file (`main.tf` if there is one), relative to the scan
+root, or `null` if it has none we could read. It is set for failed stacks too.
+Added in 1.2.
 
 A `failed` stack has an empty `findings` array. **Do not read that as "no
 problems here."** It means nothing was read.
@@ -161,7 +167,12 @@ lists are the full picture.
   "changes": [ ],
   "attribution": { },
   "cost": null,
-  "acceptance": null
+  "acceptance": null,
+  "location": {
+    "file": "infra/prod/network/security_groups.tf",
+    "line": 14,
+    "precision": "resource"
+  }
 }
 ```
 
@@ -178,6 +189,7 @@ lists are the full picture.
 | `severity_rule` | string | The rule id from `severity.yml` that scored it. Always present. |
 | `recommendation` | string | `revert`, `update_code` or `investigate`. Crosswind never performs any of them. |
 | `acceptance` | object \| null | Set when an entry in `.crosswind-accept.yml` names this resource, whether or not it still holds. See [below](#acceptance). Added in 1.1. |
+| `location` | object \| null | Where the resource is declared: `file` (relative to the scan root), `line` (from 1) and `precision` (`resource`, `module` or `stack`). `null` when it could not be worked out. Not part of the `fingerprint`. See [`code-scanning.md`](code-scanning.md#how-a-location-is-found). Added in 1.2. |
 
 `drift_kind: deleted` means the refresh could not find the resource, so it
 has dropped out of state — **not** that Terraform wants to delete anything.

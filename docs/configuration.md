@@ -30,7 +30,7 @@ min_severity: medium
 # Stacks to scan at once. Default: 4.
 concurrency: 8
 
-# Default output formats. terminal | json | markdown | html.
+# Default output formats. terminal | json | markdown | html | sarif.
 formats: [terminal, html]
 
 # Where file formats are written. Default: the working directory.

@@ -99,6 +99,8 @@ every stack fail to parse.
 | `upload-artifact` | `true` | |
 | `artifact-name` | `crosswind-report` | Include a matrix value if you scan several environments. |
 | `artifact-retention-days` | `14` | Short on purpose: a report names your resources. |
+| `code-scanning` | `false` | Upload the findings to GitHub code scanning as alerts on the declaring line. Adds `sarif` to the formats. Needs `security-events: write`. See [below](#as-code-scanning-alerts). |
+| `code-scanning-category` | `crosswind` | One per environment, or one upload closes another's alerts. |
 | `crosswind-version` | — | Release tag without the `v`, e.g. `0.1.0`. Empty installs the ref the action itself was referenced at. |
 | `python-version` | `3.12` | |
 
@@ -131,6 +133,7 @@ if you want them deliberately different:
 | `critical` | Count of critical findings |
 | `failed-stacks` | Stacks that could not be checked |
 | `report-json` | Path to the JSON report |
+| `report-sarif` | Path to the SARIF report, when one was written |
 
 These come from the JSON report's own `summary` block, not from parsing
 prose, so they always agree with the report.
@@ -271,6 +274,33 @@ acceptances off:
     config: .crosswind.weekly.yml    # contains `acceptances: false`
     fail-on-drift: false
 ```
+
+### As code-scanning alerts
+
+```yaml
+permissions:
+  contents: read
+  id-token: write
+  security-events: write
+
+steps:
+  - uses: actions/checkout@v4
+  - uses: jetonecloud/crosswind@v0
+    with:
+      path: infra/prod
+      role-arn: arn:aws:iam::111111111111:role/CrosswindReadOnlyRole
+      aws-region: eu-west-1
+      code-scanning: true
+      code-scanning-category: crosswind-prod
+      fail-on-drift: false
+```
+
+Each finding becomes an alert in the Security tab, on the line of Terraform
+that declares the resource, and closes on the first run that no longer finds
+it. A stack that could not be checked is an error alert of its own. The
+upload runs before the job decides whether to fail, so a run with drift still
+updates the alerts. See [`code-scanning.md`](code-scanning.md) and
+[`examples/workflows/code-scanning.yml`](../examples/workflows/code-scanning.yml).
 
 ### Several environments
 

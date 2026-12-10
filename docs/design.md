@@ -319,7 +319,7 @@ counts it separately and the terminal output says so in the first three lines.
 
 ## Output
 
-Four renderers over one `Report` object, all pure functions of it.
+Five renderers over one `Report` object, all pure functions of it.
 
 - **Terminal.** Rich, ordered by severity. A summary a person reads in ten
   seconds and then decides whether to open the HTML.
@@ -332,6 +332,16 @@ Four renderers over one `Report` object, all pure functions of it.
 - **HTML.** One file, no external assets, no fetches when opened. Same teal
   and the same severity colours as Preflight's PDF, because it goes to the
   same reader — a manager who did not run the tool.
+- **SARIF.** For code scanning. Each finding is a result on the line that
+  declares the resource, a stack that could not be checked is an `error`
+  result rather than a missing one, and accepted drift is a SARIF
+  suppression. See [`docs/code-scanning.md`](code-scanning.md).
+
+Locations come from `core/source.py`, which reads the stack's configuration
+for top-level block headers and follows local modules. It is not an HCL
+parser, and does not need to be: a location is a pointer for the reader and
+never feeds a score, a count or a fingerprint, so getting one wrong costs a
+reader a scroll, not a finding.
 
 ## What is deliberately not here
 
