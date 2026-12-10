@@ -190,3 +190,22 @@ def test_the_demo_acceptances_reach_every_format(fmt: str, report) -> None:
     text = render(report, fmt)
     assert "OPS-388" in text, "the reason for the acceptance in force"
     assert "expired" in text, "and the one that is counted again"
+
+
+def test_every_demo_finding_points_at_its_code(report) -> None:
+    for finding in report.findings:
+        assert finding.location is not None, finding.address
+        assert finding.location.file.startswith(finding.stack + "/")
+    assert all(stack.source_file for stack in report.stacks)
+
+
+def test_the_demo_renders_as_sarif(report) -> None:
+    payload = json.loads(render(report, "sarif"))
+    results = payload["runs"][0]["results"]
+    rules = {result["ruleId"] for result in results}
+    assert "stack-not-checked" in rules
+    assert any("suppressions" in result for result in results)
+    uris = {
+        result["locations"][0]["physicalLocation"]["artifactLocation"]["uri"] for result in results
+    }
+    assert "infra/prod/network/security_groups.tf" in uris

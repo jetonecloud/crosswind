@@ -43,6 +43,7 @@ from crosswind.core.findings import (
     Finding,
     Recommendation,
     Severity,
+    SourceLocation,
     StackResult,
     StackStatus,
 )
@@ -52,6 +53,19 @@ from crosswind.core.scan import Report
 DEMO_ACCOUNT = "000000000000"
 
 DEMO_IDENTITY = "arn:aws:iam::000000000000:role/CrosswindReadOnlyRole"
+
+#: Where each demo resource is "declared". The files do not exist: a real
+#: scan reads them, and the demo, which reads nothing, says where they would
+#: be so every format shows a location as a real report does.
+DEMO_LOCATIONS: dict[str, SourceLocation] = {
+    "aws_security_group.api": SourceLocation("infra/prod/network/security_groups.tf", 14),
+    "aws_lb_listener.public": SourceLocation("infra/prod/network/alb.tf", 41),
+    "aws_s3_bucket_public_access_block.exports": SourceLocation("infra/prod/data/s3.tf", 27),
+    "aws_db_instance.primary": SourceLocation("infra/prod/data/rds.tf", 3),
+    'aws_ecs_service.api["worker"]': SourceLocation("infra/prod/services/ecs.tf", 58),
+    "aws_iam_role.worker": SourceLocation("infra/prod/services/iam.tf", 9),
+    "aws_autoscaling_group.workers": SourceLocation("infra/prod/services/asg.tf", 22),
+}
 
 
 def _event(
@@ -449,7 +463,7 @@ def demo_report(min_severity: Severity = Severity.LOW) -> Report:
     )
 
     return Report(
-        stacks=(data, legacy, network, services, sandbox),
+        stacks=_placed(data, legacy, network, services, sandbox),
         started_at=started,
         finished_at=_now(),
         min_severity=min_severity,
@@ -465,3 +479,15 @@ def demo_report(min_severity: Severity = Severity.LOW) -> Report:
             "event, and one is older than CloudTrail's 90-day history."
         ),
     )
+
+
+def _placed(*stacks: StackResult) -> tuple[StackResult, ...]:
+    """Give every stack its main file and every finding its location."""
+    placed = []
+    for stack in stacks:
+        findings = tuple(
+            replace(finding, location=DEMO_LOCATIONS.get(finding.address))
+            for finding in stack.findings
+        )
+        placed.append(replace(stack, findings=findings, source_file=f"{stack.path}/main.tf"))
+    return tuple(placed)
