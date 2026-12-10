@@ -30,7 +30,12 @@ from html import escape
 
 from crosswind.core.accept import describe as describe_acceptance
 from crosswind.core.findings import Finding, Severity
-from crosswind.core.report.words import ACCEPTED_NOTE, FAILED_NOTE, reason
+from crosswind.core.report.words import (
+    ACCEPTED_NOTE,
+    FAILED_NOTE,
+    describe_location,
+    reason,
+)
 from crosswind.core.scan import Report
 
 #: Preflight's PDF palette, converted from its 0-1 floats. Same document,
@@ -255,6 +260,7 @@ def _card(finding: Finding) -> str:
   </div>
   <p class="meta">{escape(finding.stack)} &middot; {escape(finding.resource_type)}
   &middot; {escape(finding.kind.label)}</p>
+  {_location(finding)}
   {_lapsed(finding)}
   {table}
   <p class="why">{escape(finding.severity_reason)}
@@ -266,6 +272,16 @@ def _card(finding: Finding) -> str:
   {escape(finding.recommendation_reason)}</p>
 </article>
 """
+
+
+def _location(finding: Finding) -> str:
+    """Which file and line declare the resource, when we found them."""
+    if finding.location is None:
+        return ""
+    return (
+        f'<p class="code"><span class="k">Code</span> '
+        f"<code>{escape(describe_location(finding.location))}</code></p>"
+    )
 
 
 def _lapsed(finding: Finding) -> str:
@@ -489,7 +505,7 @@ table.changes td.more {{ color: var(--dim); font-style: italic; }}
   text-transform: uppercase; letter-spacing: .07em; color: var(--dim);
   font-weight: bold;
 }}
-.who, .do, .cost {{ font-size: .9rem; margin-bottom: .4rem; }}
+.who, .do, .cost, .code {{ font-size: .9rem; margin-bottom: .4rem; }}
 .unknown {{ color: var(--dim); font-style: italic; }}
 .lapsed {{
   font-size: .9rem; background: #fdf3f2; padding: .55rem .8rem;

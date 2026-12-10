@@ -18,7 +18,12 @@ from __future__ import annotations
 
 from crosswind.core.accept import describe as describe_acceptance
 from crosswind.core.findings import Confidence, Finding, Severity
-from crosswind.core.report.words import ACCEPTED_NOTE, FAILED_NOTE, reason
+from crosswind.core.report.words import (
+    ACCEPTED_NOTE,
+    FAILED_NOTE,
+    describe_location,
+    reason,
+)
 from crosswind.core.scan import Report
 
 #: How many findings get the full treatment. The rest are one line each:
@@ -157,6 +162,8 @@ def _one(finding: Finding) -> list[str]:
         f"  [{_LABELS[finding.severity].strip()}] {finding.address}",
         f"      stack: {finding.stack}   ({finding.kind.label})",
     ]
+    if finding.location is not None:
+        lines.append(f"      code: {describe_location(finding.location)}")
     if finding.acceptance is not None and not finding.acceptance.active:
         # An acceptance that no longer holds is why this is back in the
         # count, which is the first thing its owner will want to know.
@@ -200,6 +207,8 @@ def _accepted(report: Report) -> list[str]:
         assert finding.acceptance is not None
         lines.append(f"  [{_LABELS[finding.severity].strip()}] {finding.address}")
         lines.append(f"      stack: {finding.stack}   ({finding.kind.label})")
+        if finding.location is not None:
+            lines.append(f"      code: {describe_location(finding.location)}")
         lines.append(f"      {describe_acceptance(finding.acceptance)}")
         for index, line in enumerate(_wrap(finding.acceptance.reason, width=58)):
             lines.append(f"      {'reason: ' if index == 0 else '        '}{line}")

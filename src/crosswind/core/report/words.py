@@ -8,6 +8,8 @@ drift apart and describe the same situation three different ways.
 
 from __future__ import annotations
 
+from crosswind.core.findings import SourceLocation
+
 #: Attribution reason codes in words. The code is what a consumer branches
 #: on; this is what a person reads.
 REASONS: dict[str, str] = {
@@ -55,3 +57,18 @@ def reason(code: str | None) -> str:
     if code is None:
         return "no evidence"
     return REASONS.get(code, code)
+
+
+def describe_location(location: SourceLocation) -> str:
+    """Where to go in the code, saying how close the pointer is.
+
+    A `module` location is the call that creates the resource, because the
+    module's own code was not ours to read; a `stack` location is only the
+    stack's main file. Either is still where somebody starts looking, but a
+    reader who lands on line 1 should not be left wondering why.
+    """
+    if location.precision == "module":
+        return f"{location.label} (the module call; the module is not local)"
+    if location.precision == "stack":
+        return f"{location.file} (the stack's main file; the block was not found)"
+    return location.label

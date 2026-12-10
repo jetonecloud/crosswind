@@ -19,7 +19,12 @@ from __future__ import annotations
 
 from crosswind.core.accept import describe as describe_acceptance
 from crosswind.core.findings import Finding, Severity
-from crosswind.core.report.words import ACCEPTED_NOTE, READ_ONLY_NOTE, reason
+from crosswind.core.report.words import (
+    ACCEPTED_NOTE,
+    READ_ONLY_NOTE,
+    describe_location,
+    reason,
+)
 from crosswind.core.scan import Report
 
 #: Findings rendered in full. The rest go in a collapsed table.
@@ -172,6 +177,11 @@ def _one(finding: Finding) -> str:
         f"#### {_BADGES[finding.severity]} `{_cell(finding.address)}`",
         "",
         f"- **Stack:** `{_cell(finding.stack)}` ({finding.kind.label})",
+        *(
+            [f"- **Code:** `{_cell(describe_location(finding.location))}`"]
+            if finding.location is not None
+            else []
+        ),
         f"- **Why it matters:** {finding.severity_reason} "
         f"<sub>rule `{_cell(finding.severity_rule)}`</sub>",
         f"- **Who changed it:** {_who(finding)}",

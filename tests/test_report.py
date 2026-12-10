@@ -28,6 +28,7 @@ from crosswind.core.findings import (
     Finding,
     Recommendation,
     Severity,
+    SourceLocation,
     StackResult,
     StackStatus,
 )
@@ -635,3 +636,44 @@ def test_html_escapes_an_acceptance_reason() -> None:
     text = rendered("html", _accepted_report(acceptance=hostile))
     assert "<img" not in text
     assert "&lt;img" in text
+
+
+# --- where the drift is declared -----------------------------------------
+
+
+def drifted(*findings: Finding) -> tuple[StackResult, ...]:
+    return (StackResult(path="infra/prod", status=StackStatus.DRIFTED, findings=findings),)
+
+
+@pytest.mark.parametrize("fmt", ["terminal", "markdown", "html"])
+def test_every_human_format_points_at_the_code(fmt: str) -> None:
+    located = replace(
+        finding(), location=SourceLocation(file="prod/network.tf", line=12, precision="resource")
+    )
+
+    output = rendered(fmt, report(stacks=drifted(located)))
+
+    assert "prod/network.tf:12" in output
+
+
+@pytest.mark.parametrize("fmt", ["terminal", "markdown", "html"])
+@pytest.mark.parametrize(
+    ("precision", "said"),
+    [("module", "the module call"), ("stack", "the block was not found")],
+)
+def test_an_imprecise_location_says_so(fmt: str, precision: str, said: str) -> None:
+    located = replace(
+        finding(), location=SourceLocation(file="prod/main.tf", line=3, precision=precision)
+    )
+
+    output = rendered(fmt, report(stacks=drifted(located)))
+
+    assert said in output
+
+
+@pytest.mark.parametrize("fmt", ["terminal", "markdown", "html"])
+def test_a_finding_without_a_location_renders_no_code_line(fmt: str) -> None:
+    output = rendered(fmt, report())
+
+    assert "Code" not in output
+    assert "code:" not in output
