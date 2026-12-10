@@ -4,7 +4,7 @@
 contract for anything programmatic — a dashboard, a diff between runs, a
 Slack bot somebody writes.
 
-Current version: **`1.0`**.
+Current version: **`1.2`**.
 
 ## Compatibility
 

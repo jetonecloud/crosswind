@@ -33,13 +33,14 @@ crosswind scan --path . --no-attribution         # skip CloudTrail
 crosswind scan --path . --format html --output-dir reports
 ```
 
-Formats: `terminal` (default), `html`, `markdown` and `json`.
+Formats: `terminal` (default), `html`, `markdown`, `json` and `sarif`.
 
 ## Sample output
 
 ```
   [CRITICAL] aws_security_group.api
       stack: infra/prod/network   (changed)
+      code: infra/prod/network/security_groups.tf:14
       ingress.0.cidr_blocks.0: 10.0.0.0/8 -> 0.0.0.0/0
       why: An inbound security group rule now accepts traffic from the whole
            internet.
@@ -99,6 +100,11 @@ crosswind scan --print-default-ignores > .crosswindignore
 ```
 
 See [`docs/github-actions.md`](docs/github-actions.md).
+
+Add `code-scanning: true` and every finding becomes a code-scanning alert on
+the line of Terraform that declares the resource. A stack that could not be
+checked shows up as an alert too. The job needs `security-events: write`.
+See [`docs/code-scanning.md`](docs/code-scanning.md).
 
 ## Limitations
 
