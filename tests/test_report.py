@@ -113,15 +113,15 @@ def rendered(fmt: str, report_obj: Report) -> str:
 # --- the registry -------------------------------------------------------
 
 
-def test_all_four_formats_are_registered() -> None:
-    assert set(FORMATS) == {"terminal", "json", "markdown", "html"}
+def test_all_five_formats_are_registered() -> None:
+    assert set(FORMATS) == {"terminal", "json", "markdown", "html", "sarif"}
     assert set(RENDERERS) == set(FORMATS)
 
 
 def test_terminal_has_no_file_extension() -> None:
     """It goes to stdout and is never written to a file."""
     assert "terminal" not in EXTENSIONS
-    assert set(EXTENSIONS) == {"json", "markdown", "html"}
+    assert set(EXTENSIONS) == {"json", "markdown", "html", "sarif"}
 
 
 def test_unknown_format_is_a_clear_error() -> None:
@@ -224,6 +224,8 @@ def test_a_clean_report_renders_without_findings(fmt: str) -> None:
     assert output.strip()
     if fmt == "json":
         assert json.loads(output)["summary"]["findings_reported"] == 0
+    elif fmt == "sarif":
+        assert json.loads(output)["runs"][0]["results"] == []
     else:
         assert "no drift" in output.lower()
 
@@ -578,6 +580,10 @@ def test_accepted_drift_is_not_counted_as_a_finding(fmt: str) -> None:
         payload = json.loads(text)
         assert [entry["address"] for entry in payload["findings"]] == ["aws_security_group.other"]
         assert [entry["address"] for entry in payload["accepted"]] == ["aws_security_group.partner"]
+    elif fmt == "sarif":
+        results = json.loads(text)["runs"][0]["results"]
+        open_alerts = [r["properties"]["address"] for r in results if "suppressions" not in r]
+        assert open_alerts == ["aws_security_group.other"]
     else:
         assert "1 drift finding" in text or "1 finding" in text
 
