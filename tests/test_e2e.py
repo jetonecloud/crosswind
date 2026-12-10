@@ -259,12 +259,12 @@ def test_every_finding_is_scored_and_explained(stack: Path) -> None:
         assert finding.attribution.actor is None
 
 
-# --- all four formats, from a real scan ---------------------------------
+# --- every format, from a real scan -------------------------------------
 
 
 @needs_binary
-def test_a_real_scan_produces_all_four_formats(stack: Path, tmp_path: Path) -> None:
-    """The "done" criterion: real drift, four reports."""
+def test_a_real_scan_produces_every_format(stack: Path, tmp_path: Path) -> None:
+    """The "done" criterion: real drift, a report in every format."""
     (stack / "out" / "notes.txt").write_text("changed\n")
     (stack / "out" / "config.json").unlink()
 
@@ -279,6 +279,26 @@ def test_a_real_scan_produces_all_four_formats(stack: Path, tmp_path: Path) -> N
     assert payload["summary"]["findings_reported"] >= 2
 
 
+@needs_binary
+def test_a_real_finding_points_at_its_block(stack: Path) -> None:
+    """The location comes from the stack's own files, line for line."""
+    (stack / "out" / "notes.txt").write_text("changed\n")
+
+    report = scan_stack(stack)
+
+    finding = next(f for f in report.findings if f.address == "local_file.notes")
+    expected = MAIN_TF.splitlines().index('resource "local_file" "notes" {') + 1
+    assert finding.location is not None
+    assert finding.location.file == "stack/main.tf"
+    assert finding.location.line == expected
+    assert finding.location.precision == "resource"
+    sarif = json.loads(render(report, "sarif"))
+    result = next(
+        r for r in sarif["runs"][0]["results"] if r["properties"]["address"] == "local_file.notes"
+    )
+    assert result["locations"][0]["physicalLocation"]["region"]["startLine"] == expected
+
+
 # --- the secret-leak tests ----------------------------------------------
 
 
@@ -287,7 +307,7 @@ def test_a_provider_marked_secret_never_reaches_any_output(stack: Path) -> None:
     """`local_sensitive_file` marks `content` sensitive.
 
     The real value is in the state and therefore in the plan file Crosswind
-    reads. It must not appear in any of the four formats.
+    reads. It must not appear in any format.
     """
     (stack / "out" / "credential.txt").write_text("rotated by hand")
     report = scan_stack(stack)
