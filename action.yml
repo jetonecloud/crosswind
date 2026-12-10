@@ -107,6 +107,21 @@ inputs:
     required: false
     default: "14"
 
+  code-scanning:
+    description: >
+      Send the findings to GitHub code scanning, so each one is an alert on the
+      line of Terraform that declares the resource. Adds sarif to the formats
+      and uploads it. The job needs `security-events: write`.
+    required: false
+    default: "false"
+
+  code-scanning-category:
+    description: >
+      Code scanning category. Give each environment its own, or one upload
+      will close the alerts of another.
+    required: false
+    default: "crosswind"
+
   crosswind-version:
     description: >
       Release tag to install, without the leading "v" — e.g. "0.1.0". Leave
@@ -141,6 +156,10 @@ outputs:
   report-json:
     description: Path to the JSON report, if json was among the formats.
     value: ${{ steps.scan.outputs.report-json }}
+
+  report-sarif:
+    description: Path to the SARIF report, if sarif was among the formats or code-scanning was on.
+    value: ${{ steps.scan.outputs.report-sarif }}
 
 runs:
   using: composite
@@ -209,6 +228,7 @@ runs:
         CROSSWIND_REGION: ${{ inputs.aws-region }}
         CROSSWIND_VAR_FILES: ${{ inputs.var-file }}
         CROSSWIND_EXCLUDES: ${{ inputs.exclude }}
+        CROSSWIND_CODE_SCANNING: ${{ inputs.code-scanning }}
       run: |
         # Not `set -e`: the whole point is to capture a non-zero exit code
         # and decide what it means, rather than die on it.
@@ -222,10 +242,16 @@ runs:
         )
 
         IFS=',' read -ra formats <<< "$CROSSWIND_FORMATS"
+        have_sarif=false
         for fmt in "${formats[@]}"; do
           fmt="$(echo "$fmt" | tr -d '[:space:]')"
+          [ "$fmt" = "sarif" ] && have_sarif=true
           [ -n "$fmt" ] && args+=(--format "$fmt")
         done
+        # Code scanning needs the SARIF file whatever `formats` says.
+        if [ "$CROSSWIND_CODE_SCANNING" = "true" ] && [ "$have_sarif" = "false" ]; then
+          args+=(--format sarif)
+        fi
 
         [ -n "$CROSSWIND_BINARY" ] && args+=(--binary "$CROSSWIND_BINARY")
         [ -n "$CROSSWIND_CONFIG" ] && args+=(--config "$CROSSWIND_CONFIG")
@@ -271,6 +297,11 @@ runs:
           echo "failed-stacks=0" >> "$GITHUB_OUTPUT"
         fi
 
+        sarif="$CROSSWIND_OUTPUT_DIR/crosswind-report.sarif"
+        if [ -f "$sarif" ]; then
+          echo "report-sarif=$sarif" >> "$GITHUB_OUTPUT"
+        fi
+
         exit 0
 
     - name: Write the job summary
@@ -298,6 +329,16 @@ runs:
         path: ${{ inputs.output-dir }}
         retention-days: ${{ inputs.artifact-retention-days }}
         if-no-files-found: warn
+
+    # Before deciding whether to fail, so a run with drift still updates the
+    # alerts. Skipped when no SARIF was written: the scan step failed before
+    # producing a report, and the step that decides will say so.
+    - name: Upload to code scanning
+      if: inputs.code-scanning == 'true' && steps.scan.outputs.report-sarif != ''
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: ${{ steps.scan.outputs.report-sarif }}
+        category: ${{ inputs.code-scanning-category }}
 
     - name: Decide whether to fail the job
       shell: bash

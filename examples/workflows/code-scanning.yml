@@ -1,0 +1,77 @@
+# Drift as code-scanning alerts. Copy this into .github/workflows/ and edit the
+# marked lines.
+#
+# Each finding becomes an alert in the repository's Security tab, on the line
+# of Terraform that declares the drifted resource, and closes by itself on the
+# first run that no longer finds it. Critical and high drift are security
+# alerts with a severity GitHub can sort by. A stack that could not be checked
+# is an error alert of its own, so an empty Security tab still means "no
+# drift" and never "nothing was looked at".
+#
+# The same setup as scheduled-drift-check.yml applies: the role from
+# iam/role.cfn.yaml and the GitHub OIDC provider in your AWS account. Code
+# scanning is free on public repositories; private ones need GitHub Advanced
+# Security (GitHub Code Security).
+
+name: Drift alerts
+
+on:
+  schedule:
+    - cron: "0 7 * * 1-5"
+  # After a merge to main, so an alert for drift the merge wrote into the code
+  # closes the same day instead of the next morning.
+  push:
+    branches: [main]
+    paths: ["infra/**"]                                   # <-- edit
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+  # What lets the upload create and close alerts. Nothing else needs it.
+  security-events: write
+
+concurrency:
+  group: drift-alerts
+  cancel-in-progress: false
+
+jobs:
+  drift:
+    name: ${{ matrix.environment }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - environment: production
+            path: infra/prod                               # <-- edit
+            role-arn: arn:aws:iam::111111111111:role/CrosswindReadOnlyRole  # <-- edit
+            region: eu-west-1                              # <-- edit
+          - environment: staging
+            path: infra/staging                            # <-- edit
+            role-arn: arn:aws:iam::222222222222:role/CrosswindReadOnlyRole  # <-- edit
+            region: eu-west-1                              # <-- edit
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_version: 1.13.2
+
+      - name: Check for drift
+        uses: jetonecloud/crosswind@v0
+        with:
+          path: ${{ matrix.path }}
+          role-arn: ${{ matrix.role-arn }}
+          aws-region: ${{ matrix.region }}
+          binary: tofu
+          artifact-name: crosswind-${{ matrix.environment }}
+          code-scanning: true
+          # One category per environment. Uploads with the same category
+          # replace each other, so a shared one would let staging's run
+          # close production's alerts.
+          code-scanning-category: crosswind-${{ matrix.environment }}
+          # The alerts are the notification. A stack that could not be
+          # checked still fails the job.
+          fail-on-drift: false

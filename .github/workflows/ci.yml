@@ -211,7 +211,8 @@ jobs:
 
           failed = False
           for name in ("action.yml", ".github/workflows/ci.yml",
-                       "examples/workflows/scheduled-drift-check.yml"):
+                       "examples/workflows/scheduled-drift-check.yml",
+                       "examples/workflows/code-scanning.yml"):
               with open(name) as handle:
                   doc = yaml.safe_load(handle)
               print(f"{name}: parsed")
@@ -236,6 +237,7 @@ jobs:
           PY
 
       - name: The action runs end to end against a local stack
+        id: local-action
         # Exercises the real composite action: install, scan, job summary,
         # artifact, exit-code handling. No AWS, so no role-arn.
         uses: ./
@@ -243,7 +245,21 @@ jobs:
           path: examples/stacks
           min-severity: low
           fail-on-drift: false
-          formats: markdown,json
+          formats: markdown,json,sarif
           upload-artifact: false
           binary: tofu
         continue-on-error: true
+
+      - name: The action wrote a SARIF report
+        env:
+          SARIF: ${{ steps.local-action.outputs.report-sarif }}
+        run: |
+          set -euo pipefail
+          test -n "$SARIF"
+          python - "$SARIF" <<'PY'
+          import json, sys
+          with open(sys.argv[1]) as handle:
+              doc = json.load(handle)
+          assert doc["version"] == "2.1.0", doc["version"]
+          print(f"{len(doc['runs'][0]['results'])} result(s) in {sys.argv[1]}")
+          PY
