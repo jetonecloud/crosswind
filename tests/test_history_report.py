@@ -14,6 +14,7 @@ import pytest
 from crosswind.core.compare import parse_report
 from crosswind.core.history import History, build_history
 from crosswind.core.report import history as history_report
+from crosswind.core.report import history_html
 from crosswind.core.report.history import (
     HISTORY_FORMATS,
     HISTORY_RENDERERS,
@@ -21,6 +22,7 @@ from crosswind.core.report.history import (
     render_history_markdown,
     render_history_terminal,
 )
+from crosswind.core.report.history_html import _scale, render_history_html
 
 
 def finding(
@@ -115,7 +117,6 @@ def test_no_format_shows_an_attribute_value(fmt: str) -> None:
         "accepted by dana until 2027-01-15",
         "from the 2026-11-03 report",
         "confirmed gone",
-        "Median time to resolve: 3 days",
     ],
 )
 def test_every_readable_format_says_what_it_knows(fmt: str, words: str) -> None:
@@ -161,6 +162,61 @@ def test_markdown_stays_under_the_job_summary_limit(monkeypatch: pytest.MonkeyPa
     text = render_history_markdown(sample())
     assert "Truncated" in text
     assert len(text) < 700
+
+
+@pytest.mark.parametrize("render", [render_history_terminal, render_history_markdown])
+def test_the_median_says_what_it_was_measured_on(render: Any) -> None:
+    assert "Median time to resolve: 3 days (from 2 findings" in render(sample())
+
+
+def test_html_shows_the_median_as_a_figure_with_its_basis() -> None:
+    text = render_history_html(sample())
+    assert '<span class="count">3 days</span>' in text
+    assert "from 2 findings seen both appearing and gone" in text
+
+
+def test_html_is_self_contained_and_has_no_script() -> None:
+    text = render_history_html(sample())
+    for banned in ("<script", "<link", "<img", "@import", "url(", "src="):
+        assert banned not in text
+
+
+def test_html_escapes_addresses() -> None:
+    text = render_history_html(build(report(1, finding('aws_lb.x["<script>"]'))))
+    assert "<script>" not in text
+    assert "&lt;script&gt;" in text
+
+
+def test_html_puts_the_hole_above_the_chart_and_the_chart_above_findings() -> None:
+    text = render_history_html(sample())
+    order = ["Could not check 1 stack", "<svg", "<h2>Open (2)", "<h2>Resolved (1)"]
+    assert [text.index(item) for item in order] == sorted(text.index(item) for item in order)
+
+
+def test_the_chart_has_a_column_and_a_table_row_per_report() -> None:
+    text = render_history_html(sample())
+    assert text.count("<g><title>") == 4
+    assert text.count('class="mark"') == 1, "one report had a stack it could not check"
+    assert text.count("<td>2026-11-") == 4
+
+
+def test_the_chart_keeps_the_latest_reports(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(history_html, "CHART_LIMIT", 2)
+    text = render_history_html(sample())
+    assert text.count("<g><title>") == 2
+    assert "2 earlier are in the JSON history" in text
+
+
+@pytest.mark.parametrize("highest", [0, 1, 4, 5, 6, 11, 23, 60, 487, 12_345])
+def test_the_scale_covers_the_tallest_column_in_a_few_steps(highest: int) -> None:
+    step, ceiling = _scale(highest)
+    assert ceiling >= max(highest, 1)
+    assert ceiling % step == 0
+    assert ceiling // step <= 5
+
+
+def test_a_series_with_no_drift_still_draws() -> None:
+    assert "<svg" in render_history_html(build(report(1), report(2)))
 
 
 def test_a_series_with_no_drift_says_so() -> None:
