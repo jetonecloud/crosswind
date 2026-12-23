@@ -38,6 +38,7 @@ dmypy.json
 # Crosswind output (never commit a report — it names your resources)
 reports/
 crosswind-report-*
+crosswind-history.*
 *.crosswind.json
 
 # Terraform working files. A plan file contains the full prior state, which

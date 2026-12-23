@@ -337,6 +337,14 @@ Five renderers over one `Report` object, all pure functions of it.
   result rather than a missing one, and accepted drift is a SARIF
   suppression. See [`docs/code-scanning.md`](code-scanning.md).
 
+A history (`core/history.py`) is built from saved JSON reports rather than
+from `Report` objects, as a comparison is, and asks the same question of a
+missing finding: would this report have shown it? One function,
+`compare.absence_reason`, answers it for both. Ages are measured between
+reports and never against the clock, so a history is a pure function of its
+files. Crosswind still keeps no state of its own. See
+[`docs/history.md`](history.md).
+
 Locations come from `core/source.py`, which reads the stack's configuration
 for top-level block headers and follows local modules. It is not an HCL
 parser, and does not need to be: a location is a pointer for the reader and

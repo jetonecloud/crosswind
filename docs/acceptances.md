@@ -204,6 +204,13 @@ that was accepted in the earlier report and is counted in the later one does,
 exactly as new drift would, because that is the morning somebody has to deal
 with it.
 
+## With `history`
+
+`crosswind history` lists accepted drift in a section of its own, with its
+age. It is never over a `--max-age` limit while the acceptance holds. When the
+acceptance runs out the whole age counts, not only the days since. See
+[`history.md`](history.md).
+
 ## Acceptance, ignore rule, or severity override
 
 - **`.crosswindignore`** is for drift that is *expected*. An autoscaling

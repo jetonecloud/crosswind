@@ -136,6 +136,10 @@ days, `.gitignore` covers `reports/` and `crosswind-report-*`, and the HTML
 has no external references so opening it does not tell anyone that you did.
 Treat a report like any internal document.
 
+`crosswind history` is a reason to keep reports for longer, and a directory of
+them says more than one does: what is left open, and for how long. Keep them
+where you would keep the state's access logs, not in the repository.
+
 ### A malicious CloudTrail event
 
 CloudTrail content is attacker-influenced if an attacker can cause API calls

@@ -212,7 +212,8 @@ jobs:
           failed = False
           for name in ("action.yml", ".github/workflows/ci.yml",
                        "examples/workflows/scheduled-drift-check.yml",
-                       "examples/workflows/code-scanning.yml"):
+                       "examples/workflows/code-scanning.yml",
+                       "examples/workflows/drift-history.yml"):
               with open(name) as handle:
                   doc = yaml.safe_load(handle)
               print(f"{name}: parsed")

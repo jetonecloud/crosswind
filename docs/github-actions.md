@@ -256,6 +256,16 @@ steps:
 green for the twenty that were there yesterday. A finding that vanished
 because its stack failed is listed as "not verified", never as resolved.
 
+### A weekly look back
+
+Every scheduled run leaves a report behind. `crosswind history` reads all of
+them and says what has been open longest, what came back after a fix, and
+whether anything is over an age limit.
+[`examples/workflows/drift-history.yml`](../examples/workflows/drift-history.yml)
+does that once a week from the scheduled check's artifacts. It needs no AWS
+role. Raise `artifact-retention-days` on the scheduled check if 14 days is too
+short to be useful. See [`history.md`](history.md).
+
 ### Known drift that should not fail the run
 
 Commit a `.crosswind-accept.yml` next to the stacks. Each entry names one

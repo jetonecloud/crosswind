@@ -450,6 +450,70 @@ None of those is a fix, so none of them is reported as `resolved`.
 | 1 | A new or worsened finding at or above `--min-severity` |
 | 2 | The later report has a stack it could not check, or a file could not be read |
 
+## A history of many runs
+
+`crosswind history --format json` puts any number of reports on one timeline.
+Its output is versioned separately (`schema_version: 1.0`) and marked
+`"kind": "history"`. See [`history.md`](history.md) for what the terms mean.
+
+```json
+{
+  "schema_version": "1.0",
+  "tool": "crosswind",
+  "kind": "history",
+  "from": "2026-11-01T07:00:00+00:00",
+  "to": "2026-11-20T07:00:00+00:00",
+  "account": "111111111111",
+  "max_age_days": 14,
+  "age_threshold": "high",
+  "summary": {
+    "reports": 20, "days": 19,
+    "open": 5, "accepted": 1, "unverified": 0, "resolved": 1,
+    "recurring": 1, "overdue": 2, "oldest_open_days": 19,
+    "median_days_to_resolve": 7.5, "episodes_timed": 2,
+    "stacks_failed": 1, "exit_code": 2
+  },
+  "notes": [],
+  "failed_stacks": ["infra/legacy/billing"],
+  "trend": [ ],
+  "findings": [ ]
+}
+```
+
+| Key | Type | Notes |
+|---|---|---|
+| `max_age_days` | number \| null | `--max-age`, or `null` when no limit was given. |
+| `age_threshold` | string | `--min-severity`. Only findings at or above it can be overdue. |
+| `summary.recurring` | number | Findings that came back at least once after being confirmed gone. |
+| `summary.oldest_open_days` | number \| null | `null` when nothing is open. |
+| `summary.median_days_to_resolve` | number \| null | Over `episodes_timed` episodes, those with both ends observed. `null` when there are none. |
+| `summary.stacks_failed`, `failed_stacks` | number, string[] | From the latest report only. |
+
+Each entry in `trend` is one report, oldest first: `source`, `generated_at`,
+`min_severity`, `findings` (those that counted), `by_severity` (always all four
+keys), `accepted`, `stacks_checked` and `stacks_failed`.
+
+Each entry in `findings`:
+
+| Key | Type | Notes |
+|---|---|---|
+| `id`, `stack`, `address`, `resource_type`, `severity`, `fingerprint` | string | From the most recent report that has the finding. `resource_type` can be `null`. |
+| `standing` | string | `open`, `accepted`, `unverified` or `resolved`. |
+| `reason` | string \| null | Set for `unverified` only, with the same codes as a comparison. |
+| `days` | number | Length of the latest episode, in whole days. A minimum. |
+| `overdue` | bool | Over `max_age_days`, at or above `age_threshold`, and not accepted or resolved. |
+| `recurrences` | number | Episodes after the first. |
+| `attribution` | object \| null | `actor`, `confidence`, `event_name`, `event_time`, and `reported_at`: the time of the report that named them, which can be older than `last_seen`. |
+| `episodes` | object[] | Oldest first, never empty. |
+
+Each episode has `first_seen`, `last_seen`, `clear_before` (the last earlier
+report that rules the drift out, or `null`), `resolved_at` (the first later
+report that confirms it gone, or `null`), `days`, `days_to_resolve` (`null`
+unless both ends were observed) and `revisions` (how many times the drift
+itself changed while it was open).
+
+No attribute values are included. They are in the scan reports.
+
 ## Exit codes
 
 `summary.exit_code` repeats the process exit code, so a consumer reading only

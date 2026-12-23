@@ -1,0 +1,75 @@
+# A weekly look back over the scheduled drift checks: what has been open
+# longest, what came back after a fix, and whether anything is over your age
+# limit. Copy this into .github/workflows/ next to scheduled-drift-check.yml
+# and edit the marked lines.
+#
+# It reads the JSON reports that workflow already uploads. There is no scan
+# here, so no AWS role, no Terraform and no `id-token` permission.
+#
+# The history is only as long as the artifacts are kept, which is 14 days
+# unless the scheduled check sets `artifact-retention-days`. Reports name your
+# resources, so raise it as far as you need and no further.
+
+name: Drift history
+
+on:
+  schedule:
+    - cron: "0 8 * * 1"
+  workflow_dispatch:
+
+permissions:
+  # To list the scheduled check's runs and download their artifacts.
+  actions: read
+
+jobs:
+  history:
+    name: ${{ matrix.environment }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # One history per environment. Reports from different accounts are
+        # refused, because the same stack path can exist in both.
+        environment: [production, staging]                 # <-- edit
+
+    steps:
+      - name: Install Crosswind
+        # `history` is newer than v0.1.0. Pin this to a release that has it.
+        run: pipx install git+https://github.com/jetonecloud/crosswind@main   # <-- edit
+
+      - name: Download the saved reports
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          WORKFLOW: scheduled-drift-check.yml              # <-- edit
+          # The branch this runs on, so scans of other branches stay out of it.
+          BRANCH: ${{ github.ref_name }}
+          ARTIFACT: crosswind-${{ matrix.environment }}
+        run: |
+          # Runs that failed are included. A run that could not check a stack
+          # fails, and its report is what says so.
+          gh run list --workflow "$WORKFLOW" --branch "$BRANCH" \
+            --status completed --limit 100 --json databaseId --jq '.[].databaseId' > runs.txt
+          while read -r run; do
+            gh run download "$run" --name "$ARTIFACT" --dir "runs/$run" < /dev/null \
+              || echo "::notice::Run $run has no $ARTIFACT artifact, or it has expired."
+          done < runs.txt
+
+      - name: Build the history
+        run: |
+          code=0
+          crosswind history runs --max-age 14 --min-severity high \
+            --format markdown --format html --output-dir history || code=$?
+          if [ -f history/crosswind-history.md ]; then
+            cat history/crosswind-history.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$code"
+
+      - name: Keep the HTML
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: drift-history-${{ matrix.environment }}
+          path: history/crosswind-history.html
+          if-no-files-found: ignore
+          retention-days: 14
