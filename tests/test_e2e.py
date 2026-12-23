@@ -522,6 +522,31 @@ def test_a_series_of_real_scans_makes_a_history(stack: Path, tmp_path: Path) -> 
     assert result.exit_code == EXIT_ERROR
 
 
+@needs_binary
+def test_the_selected_workspace_is_scanned_and_none_is_created(
+    stack: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Terraform creates a workspace it is given and does not know."""
+    states = stack / "terraform.tfstate.d"
+    (stack / "out" / "notes.txt").write_text("edited by hand\n")
+    assert _run(["workspace", "new", "prod"], stack).returncode == 0
+
+    # `prod` is selected and empty. The drift is in `default`.
+    report = scan_stack(stack)
+    assert [(item.path, item.status) for item in report.stacks] == [
+        ("stack@prod", StackStatus.CLEAN)
+    ]
+
+    monkeypatch.setenv("TF_WORKSPACE", "default")
+    assert [item.path for item in scan_stack(stack).drifted_stacks] == ["stack"]
+
+    monkeypatch.setenv("TF_WORKSPACE", "typo")
+    report = scan_stack(stack)
+    assert report.exit_code == EXIT_ERROR
+    assert "this stack has: default, prod" in (report.stacks[0].error or "")
+    assert [item.name for item in states.iterdir()] == ["prod"]
+
+
 # --- the binary itself --------------------------------------------------
 
 

@@ -69,6 +69,49 @@ def test_allowlist_is_exactly_what_is_documented() -> None:
     assert set(ALLOWED_SUBCOMMANDS) == {"version", "init", "providers", "plan", "show"}
 
 
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("new", "prod"),
+        ("select", "prod"),
+        ("select", "-or-create", "prod"),
+        ("delete", "prod"),
+        ("list", "-no-color", "extra"),
+        ("list",),
+        (),
+    ],
+)
+def test_only_one_exact_form_of_workspace_is_allowed(
+    runner: Runner, tmp_path: Path, args: tuple[str, ...]
+) -> None:
+    """`workspace` writes in every form but `list`."""
+    with pytest.raises(ForbiddenSubcommand):
+        runner.run("workspace", *args, cwd=tmp_path)
+
+
+def test_the_allowed_forms_are_exactly_what_is_documented() -> None:
+    assert terraform.ALLOWED_FORMS == {"workspace": ("list", "-no-color")}
+
+
+def test_a_workspace_from_the_environment_is_not_passed_on(
+    runner: Runner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Terraform creates a workspace that does not exist, even on `init`."""
+    seen: list[str | None] = []
+
+    def fake(*args: object, env: dict[str, str], **kwargs: object) -> object:
+        seen.append(env.get("TF_WORKSPACE"))
+        return subprocess.CompletedProcess([], 0, "", "")
+
+    monkeypatch.setenv("TF_WORKSPACE", "typo")
+    monkeypatch.setattr(subprocess, "run", fake)
+    runner.init(tmp_path)
+    runner.workspaces(tmp_path)
+    runner.run("plan", "-refresh-only", cwd=tmp_path)
+    runner.run("plan", "-refresh-only", cwd=tmp_path, tf_workspace="prod")
+    assert seen == [None, None, None, "prod"]
+
+
 def test_refusal_happens_before_a_process_is_started(
     runner: Runner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

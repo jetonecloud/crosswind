@@ -29,9 +29,12 @@ from crosswind.core.scan import scan as run_scan
 from crosswind.core.session import CredentialsError, build_session, whoami
 from crosswind.core.severity import load_rules
 from crosswind.core.terraform import Binary, Completed, TerraformError
+from crosswind.core.tfworkspace import Listing
 from crosswind.core.workspace import workspace
 
 BINARY = Binary(path=Path("/usr/bin/terraform"), flavour="terraform", version="1.15.8")
+
+ONLY_DEFAULT = Listing(names=("default",), current="default")
 
 
 def make_stack(tmp_path: Path, name: str = "prod") -> Path:
@@ -191,10 +194,13 @@ def test_a_scan_with_no_credentials_still_produces_a_drift_report(
         def __init__(self, *args: Any, **kwargs: Any) -> None:
             pass
 
+        def workspaces(self, s: Path) -> Listing:
+            return ONLY_DEFAULT
+
         def init(self, s: Path) -> Completed:
             return Completed(args=("init",), returncode=0, stdout="", stderr="")
 
-        def plan_refresh_only(self, s: Path, *, out: Path, var_files: Any = ()) -> Completed:
+        def plan_refresh_only(self, s: Path, *, out: Path, **kwargs: Any) -> Completed:
             out.write_text("plan")
             return Completed(args=("plan",), returncode=0, stdout="", stderr="")
 
@@ -273,10 +279,13 @@ def test_attribution_failures_are_summarised_once_not_per_finding(
         def __init__(self, *args: Any, **kwargs: Any) -> None:
             pass
 
+        def workspaces(self, s: Path) -> Listing:
+            return ONLY_DEFAULT
+
         def init(self, s: Path) -> Completed:
             return Completed(args=("init",), returncode=0, stdout="", stderr="")
 
-        def plan_refresh_only(self, s: Path, *, out: Path, var_files: Any = ()) -> Completed:
+        def plan_refresh_only(self, s: Path, *, out: Path, **kwargs: Any) -> Completed:
             out.write_text("plan")
             return Completed(args=("plan",), returncode=0, stdout="", stderr="")
 
@@ -326,10 +335,13 @@ def test_an_interrupt_mid_scan_leaves_no_plan_file(
         def __init__(self, binary: Any, space: Any, **kwargs: Any) -> None:
             self.space = space
 
+        def workspaces(self, s: Path) -> Listing:
+            return ONLY_DEFAULT
+
         def init(self, s: Path) -> Completed:
             return Completed(args=("init",), returncode=0, stdout="", stderr="")
 
-        def plan_refresh_only(self, s: Path, *, out: Path, var_files: Any = ()) -> Completed:
+        def plan_refresh_only(self, s: Path, *, out: Path, **kwargs: Any) -> Completed:
             out.write_text("prior state with secrets")
             seen.append(out)
             raise KeyboardInterrupt
@@ -380,10 +392,13 @@ def test_a_terraform_timeout_is_reported_as_could_not_check(
         def __init__(self, *args: Any, **kwargs: Any) -> None:
             pass
 
+        def workspaces(self, s: Path) -> Listing:
+            return ONLY_DEFAULT
+
         def init(self, s: Path) -> Completed:
             return Completed(args=("init",), returncode=0, stdout="", stderr="")
 
-        def plan_refresh_only(self, s: Path, *, out: Path, var_files: Any = ()) -> Completed:
+        def plan_refresh_only(self, s: Path, *, out: Path, **kwargs: Any) -> Completed:
             raise TerraformError("`plan -refresh-only` did not finish within 900s.")
 
         def show_plan_json(self, s: Path, p: Path) -> Any:  # pragma: no cover
@@ -429,10 +444,13 @@ def test_malformed_plan_output_fails_the_stack(
         def __init__(self, *args: Any, **kwargs: Any) -> None:
             pass
 
+        def workspaces(self, s: Path) -> Listing:
+            return ONLY_DEFAULT
+
         def init(self, s: Path) -> Completed:
             return Completed(args=("init",), returncode=0, stdout="", stderr="")
 
-        def plan_refresh_only(self, s: Path, *, out: Path, var_files: Any = ()) -> Completed:
+        def plan_refresh_only(self, s: Path, *, out: Path, **kwargs: Any) -> Completed:
             out.write_text("plan")
             return Completed(args=("plan",), returncode=0, stdout="", stderr="")
 
@@ -454,10 +472,13 @@ def test_terraform_output_that_is_not_json_fails_the_stack(
         def __init__(self, *args: Any, **kwargs: Any) -> None:
             pass
 
+        def workspaces(self, s: Path) -> Listing:
+            return ONLY_DEFAULT
+
         def init(self, s: Path) -> Completed:
             return Completed(args=("init",), returncode=0, stdout="", stderr="")
 
-        def plan_refresh_only(self, s: Path, *, out: Path, var_files: Any = ()) -> Completed:
+        def plan_refresh_only(self, s: Path, *, out: Path, **kwargs: Any) -> Completed:
             out.write_text("plan")
             return Completed(args=("plan",), returncode=0, stdout="", stderr="")
 
@@ -479,6 +500,9 @@ def test_error_output_is_scrubbed_of_account_ids(
         def __init__(self, *args: Any, **kwargs: Any) -> None:
             pass
 
+        def workspaces(self, s: Path) -> Listing:
+            return ONLY_DEFAULT
+
         def init(self, s: Path) -> Completed:
             return Completed(
                 args=("init",),
@@ -487,7 +511,7 @@ def test_error_output_is_scrubbed_of_account_ids(
                 stderr="Error: AccessDenied for arn:aws:iam::123456789012:role/thing",
             )
 
-        def plan_refresh_only(self, s: Path, *, out: Path, var_files: Any = ()) -> Completed:
+        def plan_refresh_only(self, s: Path, *, out: Path, **kwargs: Any) -> Completed:
             raise AssertionError("should not be reached")  # pragma: no cover
 
         def show_plan_json(self, s: Path, p: Path) -> Any:  # pragma: no cover

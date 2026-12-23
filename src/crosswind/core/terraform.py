@@ -6,18 +6,22 @@ build an argument list for `terraform`, so there is one function that can, it
 takes a subcommand from a fixed set, and it refuses everything else before a
 process exists.
 
-Three things are enforced here rather than promised in a README:
+Four things are enforced here rather than promised in a README:
 
 1. **The subcommand allowlist.** `version`, `init`, `providers`, `plan`,
    `show`. `apply`, `destroy`, `import`, `state`, `taint`, `force-unlock` and
    everything else raise `ForbiddenSubcommand`. The check is an allowlist and
    not a denylist, so a subcommand added by a future Terraform release is
-   refused by default rather than permitted by oversight.
+   refused by default rather than permitted by oversight. `workspace` is
+   allowed in one exact form, `workspace list`, and refused in every other.
 2. **`plan` means `-refresh-only`.** A plan that isn't a refresh-only plan is
    a plan that could be applied. The wrapper adds the flag and asserts it is
    present, and rejects any argv carrying `-auto-approve`, `-destroy` or
    `-migrate-state`.
-3. **The working tree is not written to.** `TF_DATA_DIR` points into the
+3. **A workspace is only named once it is known to exist.** Terraform creates
+   one that does not, so `TF_WORKSPACE` from the environment is not passed on;
+   callers name a workspace explicitly, after listing them.
+4. **The working tree is not written to.** `TF_DATA_DIR` points into the
    private workspace, `init` runs `-lockfile=readonly`, and nothing is passed
    that would rewrite config or state.
 
@@ -38,6 +42,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from crosswind.core import tfworkspace
+from crosswind.core.redact import scrub_text
+from crosswind.core.tfworkspace import Listing
 from crosswind.core.workspace import Workspace, harden
 
 #: The subcommands Crosswind is allowed to run. Read-only, every one of them.
@@ -48,6 +55,10 @@ from crosswind.core.workspace import Workspace, harden
 #: - `plan`     -- always `-refresh-only`; the actual drift detection
 #: - `show`     -- render a plan file we wrote as JSON
 ALLOWED_SUBCOMMANDS: frozenset[str] = frozenset({"version", "init", "providers", "plan", "show"})
+
+#: Read-only forms of a subcommand that otherwise writes. The whole argument
+#: list has to match, so `workspace new` cannot get in beside `workspace list`.
+ALLOWED_FORMS: dict[str, tuple[str, ...]] = {"workspace": ("list", "-no-color")}
 
 #: Named only so the error message can be specific about why the answer is no.
 #: This is documentation, not the control: the allowlist above is the control,
@@ -150,6 +161,8 @@ class Completed:
 
 def _check(subcommand: str, args: Sequence[str]) -> None:
     """Refuse anything that isn't provably a read. Raises or returns."""
+    if subcommand in ALLOWED_FORMS and tuple(args) == ALLOWED_FORMS[subcommand]:
+        return
     if subcommand not in ALLOWED_SUBCOMMANDS:
         allowed = ", ".join(sorted(ALLOWED_SUBCOMMANDS))
         hint = (
@@ -332,10 +345,18 @@ class Runner:
         self.timeout = timeout
         self._extra_env = dict(env or {})
 
-    def run(self, subcommand: str, *args: str, cwd: Path) -> Completed:
-        """Run one allowed subcommand. Raises `ForbiddenSubcommand` otherwise."""
+    def run(
+        self, subcommand: str, *args: str, cwd: Path, tf_workspace: str | None = None
+    ) -> Completed:
+        """Run one allowed subcommand. Raises `ForbiddenSubcommand` otherwise.
+
+        `tf_workspace` must be one that exists: Terraform creates it if not.
+        """
         _check(subcommand, args)
         env = _base_env({**self._extra_env, "TF_DATA_DIR": str(self.workspace.data_dir)})
+        env.pop(tfworkspace.ENV_NAME, None)
+        if tf_workspace is not None:
+            env[tfworkspace.ENV_NAME] = tf_workspace
         return _run_raw(
             self.binary.path,
             [subcommand, *args],
@@ -344,9 +365,9 @@ class Runner:
             timeout=self.timeout,
         )
 
-    # --- the three things a scan actually does ---------------------------
+    # --- the things a scan actually does ---------------------------
 
-    def init(self, stack: Path) -> Completed:
+    def init(self, stack: Path, *, tf_workspace: str | None = None) -> Completed:
         """Install providers into our own data dir, touching nothing of theirs.
 
         `-lockfile=readonly` is the important flag. Without it `init` may
@@ -365,6 +386,22 @@ class Runner:
             "-no-color",
             "-lockfile=readonly",
             cwd=stack,
+            tf_workspace=tf_workspace,
+        )
+
+    def workspaces(self, stack: Path) -> Listing:
+        """The workspaces this stack's backend has. Call after `init`.
+
+        A failure is a value rather than an exception: a stack that uses only
+        the default workspace can still be scanned without the list.
+        """
+        result = self.run("workspace", *ALLOWED_FORMS["workspace"], cwd=stack)
+        if result.ok:
+            return tfworkspace.parse_list(result.stdout)
+        output = result.stderr or result.stdout
+        return Listing(
+            error=scrub_text(output.strip()) or "`workspace list` failed.",
+            unsupported="workspaces not supported" in " ".join(output.lower().split()),
         )
 
     def plan_refresh_only(
@@ -373,6 +410,7 @@ class Runner:
         *,
         out: Path,
         var_files: Sequence[Path] = (),
+        tf_workspace: str | None = None,
     ) -> Completed:
         """The drift detection itself.
 
@@ -394,7 +432,7 @@ class Runner:
         ]
         for var_file in var_files:
             args.append(f"-var-file={var_file}")
-        result = self.run("plan", *args, cwd=stack)
+        result = self.run("plan", *args, cwd=stack, tf_workspace=tf_workspace)
         if out.exists():
             # Terraform writes plan files 0644. It holds the prior state, so
             # that is wider than it has any business being, even for the few

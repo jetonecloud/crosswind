@@ -504,6 +504,9 @@ class StackResult:
     #: report points at for something about the stack as a whole, such as a
     #: stack that could not be checked.
     source_file: str | None = None
+    #: The Terraform workspace that was scanned. `path` ends in `@name` when
+    #: it is not the one the stack starts in.
+    workspace: str | None = None
 
     @property
     def ok(self) -> bool:
@@ -517,6 +520,7 @@ class StackResult:
             "binary": self.binary,
             "ignored": self.ignored,
             "source_file": self.source_file,
+            "workspace": self.workspace,
             "duration_seconds": (
                 round(self.duration_seconds, 2) if self.duration_seconds is not None else None
             ),

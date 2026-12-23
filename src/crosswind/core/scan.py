@@ -35,6 +35,7 @@ from typing import Any
 from crosswind.core import accept as accept_module
 from crosswind.core import cost as cost_module
 from crosswind.core import ignore as ignore_module
+from crosswind.core import tfworkspace
 from crosswind.core.attribution.lookup import Lookup, NullLookup
 from crosswind.core.attribution.mapping import Mapping, load_mapping
 from crosswind.core.attribution.rank import attribute
@@ -56,7 +57,7 @@ from crosswind.core.redact import scrub_text
 from crosswind.core.severity import RuleSet
 from crosswind.core.source import Locator, repository_prefix
 from crosswind.core.terraform import Binary, Runner, TerraformError
-from crosswind.core.workspace import install_handlers, workspace
+from crosswind.core.workspace import Workspace, install_handlers, workspace
 
 #: Exit codes. 2 beats 1: if a stack failed and drift was found, the user
 #: needs to know the report is incomplete more than they need to know there
@@ -65,7 +66,7 @@ EXIT_CLEAN = 0
 EXIT_DRIFT = 1
 EXIT_ERROR = 2
 
-SCHEMA_VERSION = "1.2"
+SCHEMA_VERSION = "1.3"
 
 
 @dataclass
@@ -260,7 +261,8 @@ def scan(request: ScanRequest) -> Report:
     scans: list[_StackScan] = []
     if request.stacks:
         with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="crosswind") as pool:
-            scans = list(pool.map(lambda stack: _scan_stack(stack, request), request.stacks))
+            for found in pool.map(lambda stack: _scan_stack(stack, request), request.stacks):
+                scans.extend(found)
 
     scans = sorted(scans, key=lambda scanned: scanned.result.path)
     results, attribution_note = _attribute_all(scans, request)
@@ -328,59 +330,80 @@ def _accept_all(
     return updated, outcome.unused, tuple(notes)
 
 
-def _scan_stack(stack: Stack, request: ScanRequest) -> _StackScan:
+def _scan_stack(stack: Stack, request: ScanRequest) -> list[_StackScan]:
     """One stack, start to finish, with every failure captured.
 
-    The broad `except` is the point of this function. Anything that goes
-    wrong here — Terraform missing, a provider erroring, a malformed plan, a
-    permission problem, a bug of ours — has to come out as `FAILED` with a
-    message, because the alternative is a stack that silently reads as clean.
+    One result per Terraform workspace scanned, which for most stacks is one.
+    They share an `init`, since the providers are the same, and run one after
+    another, since they share the data directory it filled.
+
+    `init` runs without a workspace name, and a name is only used once the
+    list has it. See `tfworkspace` for why that order matters.
     """
     label = stack_label(stack.path, request.root)
     started = time.monotonic()
+    choice = tfworkspace.Choice()
+    chosen = tfworkspace.selected(stack.path)
+
+    def not_started(error: str) -> list[_StackScan]:
+        """Failed before the workspaces were known: name the ones intended."""
+        names = choice.names or ((chosen[0],) if chosen and not choice.every else ())
+        return [
+            _failed(tfworkspace.label(label, name), error, request, started, stack.path, name)
+            for name in names or (tfworkspace.DEFAULT,)
+        ]
 
     try:
         with workspace(prefix="crosswind-scan-") as space:
             runner = Runner(request.binary, space)
 
             init = runner.init(stack.path)
+            if not init.ok and chosen and tfworkspace.needs_selection(init.stderr or init.stdout):
+                init = runner.init(stack.path, tf_workspace=chosen[0])
             if not init.ok:
-                return _failed(
-                    label, _init_error(init.stderr or init.stdout), request, started, stack.path
-                )
+                return not_started(_init_error(init.stderr or init.stdout))
 
-            plan_path = space.plan_path(label)
-            planned = runner.plan_refresh_only(
-                stack.path,
-                out=plan_path,
-                var_files=tuple(request.config.var_files),
-            )
-            if not planned.ok:
-                return _failed(
-                    label,
-                    scrub_text(planned.stderr or planned.stdout),
-                    request,
-                    started,
-                    stack.path,
-                )
+            listing = runner.workspaces(stack.path)
+            targets = tfworkspace.choose(listing, choice, chosen)
+            return [
+                _scan_target(stack, target, listing, runner, space, request)
+                for target in targets.items
+            ]
+    except Exception as exc:  # noqa: BLE001 - see `_describe_failure`
+        return not_started(_describe_failure(exc))
 
-            payload = runner.show_plan_json(stack.path, plan_path)
-            summary = parse_plan(payload)
 
-    except (TerraformError, MalformedPlan) as exc:
-        return _failed(label, scrub_text(str(exc)), request, started, stack.path)
-    except OSError as exc:
-        return _failed(
-            label, scrub_text(f"Could not read the stack: {exc}"), request, started, stack.path
-        )
-    except Exception as exc:  # noqa: BLE001 - see the docstring
-        return _failed(
-            label,
-            scrub_text(f"Unexpected error while scanning: {exc!r}"),
-            request,
-            started,
+def _scan_target(
+    stack: Stack,
+    target: tfworkspace.Target,
+    listing: tfworkspace.Listing,
+    runner: Runner,
+    space: Workspace,
+    request: ScanRequest,
+) -> _StackScan:
+    """One workspace of one stack that has been through `init`."""
+    label = tfworkspace.label(stack_label(stack.path, request.root), target.name, listing.base)
+    started = time.monotonic()
+
+    def failed(error: str) -> _StackScan:
+        return _failed(label, error, request, started, stack.path, target.name)
+
+    if target.error is not None:
+        return failed(target.error)
+
+    try:
+        plan_path = space.plan_path(label)
+        planned = runner.plan_refresh_only(
             stack.path,
+            out=plan_path,
+            var_files=tuple(request.config.var_files),
+            tf_workspace=None if target.name == listing.base else target.name,
         )
+        if not planned.ok:
+            return failed(scrub_text(planned.stderr or planned.stdout))
+        summary = parse_plan(runner.show_plan_json(stack.path, plan_path))
+    except Exception as exc:  # noqa: BLE001 - see `_describe_failure`
+        return failed(_describe_failure(exc))
 
     ignores = ignore_module.load(stack.path, extra_roots=[request.root])
     kept, suppressed = ignore_module.filter_all(summary.drift, ignores)
@@ -401,9 +424,25 @@ def _scan_stack(stack: Stack, request: ScanRequest) -> _StackScan:
             ignored=suppressed,
             duration_seconds=time.monotonic() - started,
             source_file=_main_file(stack.path, locator),
+            workspace=target.name,
         ),
         resources=tuple(kept),
     )
+
+
+def _describe_failure(exc: Exception) -> str:
+    """What went wrong, for a result that says so.
+
+    The broad `except` around each caller is deliberate. Anything that goes
+    wrong in a scan (Terraform missing, a provider erroring, a malformed plan,
+    a permission problem, a bug of ours) has to come out as `FAILED` with a
+    message, because the alternative is a stack that silently reads as clean.
+    """
+    if isinstance(exc, (TerraformError, MalformedPlan)):
+        return scrub_text(str(exc))
+    if isinstance(exc, OSError):
+        return scrub_text(f"Could not read the stack: {exc}")
+    return scrub_text(f"Unexpected error while scanning: {exc!r}")
 
 
 def _main_file(path: Path, locator: Locator) -> str | None:
@@ -411,7 +450,14 @@ def _main_file(path: Path, locator: Locator) -> str | None:
     return location.file if location else None
 
 
-def _failed(label: str, error: str, request: ScanRequest, started: float, path: Path) -> _StackScan:
+def _failed(
+    label: str,
+    error: str,
+    request: ScanRequest,
+    started: float,
+    path: Path,
+    workspace_name: str,
+) -> _StackScan:
     """A stack we could not check. Never clean, never silent."""
     return _StackScan(
         result=StackResult(
@@ -421,6 +467,7 @@ def _failed(label: str, error: str, request: ScanRequest, started: float, path: 
             binary=request.binary.label,
             duration_seconds=time.monotonic() - started,
             source_file=_main_file(path, Locator(request.root)),
+            workspace=workspace_name,
         )
     )
 

@@ -21,6 +21,7 @@ from crosswind.core import scan as scan_module
 from crosswind.core.findings import StackStatus
 from crosswind.core.scan import EXIT_CLEAN, EXIT_DRIFT, EXIT_ERROR
 from crosswind.core.terraform import Binary, Completed
+from crosswind.core.tfworkspace import Listing
 
 runner = CliRunner()
 
@@ -66,13 +67,18 @@ class FakeRunner:
     def _for(self, stack: Path) -> Any:
         return self.behaviour.get(stack.name, CLEAN_PAYLOAD)
 
-    def init(self, stack: Path) -> Completed:
+    def workspaces(self, stack: Path) -> Listing:
+        return Listing(names=("default",), current="default")
+
+    def init(self, stack: Path, **kwargs: Any) -> Completed:
         spec = self._for(stack)
         if isinstance(spec, dict) and spec.get("_init_fails"):
             return Completed(args=("init",), returncode=1, stdout="", stderr=spec["_init_fails"])
         return Completed(args=("init",), returncode=0, stdout="", stderr="")
 
-    def plan_refresh_only(self, stack: Path, *, out: Path, var_files: Any = ()) -> Completed:
+    def plan_refresh_only(
+        self, stack: Path, *, out: Path, var_files: Any = (), **kwargs: Any
+    ) -> Completed:
         out.write_text("plan")
         return Completed(args=("plan",), returncode=0, stdout="", stderr="")
 

@@ -27,6 +27,7 @@ from crosswind.core.scan import (
 )
 from crosswind.core.severity import load_rules
 from crosswind.core.terraform import Binary, Completed, TerraformError
+from crosswind.core.tfworkspace import Listing
 
 BINARY = Binary(path=Path("/usr/bin/terraform"), flavour="terraform", version="1.15.8")
 
@@ -72,13 +73,18 @@ class FakeRunner:
     def _for(self, stack: Path) -> Any:
         return self.behaviour.get(stack.name, CLEAN_PAYLOAD)
 
-    def init(self, stack: Path) -> Completed:
+    def workspaces(self, stack: Path) -> Listing:
+        return Listing(names=("default",), current="default")
+
+    def init(self, stack: Path, **kwargs: Any) -> Completed:
         spec = self._for(stack)
         if isinstance(spec, dict) and spec.get("_init_fails"):
             return Completed(args=("init",), returncode=1, stdout="", stderr=spec["_init_fails"])
         return Completed(args=("init",), returncode=0, stdout="", stderr="")
 
-    def plan_refresh_only(self, stack: Path, *, out: Path, var_files: Any = ()) -> Completed:
+    def plan_refresh_only(
+        self, stack: Path, *, out: Path, var_files: Any = (), **kwargs: Any
+    ) -> Completed:
         spec = self._for(stack)
         if isinstance(spec, dict) and spec.get("_plan_fails"):
             return Completed(args=("plan",), returncode=1, stdout="", stderr=spec["_plan_fails"])
@@ -586,7 +592,7 @@ def test_a_finding_points_at_the_block_that_declares_it(tmp_path: Path, fake_run
     assert (location.file, location.line, location.precision) == ("prod/network.tf", 3, "resource")
     assert report.stacks[0].source_file == "prod/main.tf"
     payload = report.to_dict()
-    assert payload["schema_version"] == "1.2"
+    assert payload["schema_version"] == "1.3"
     assert payload["findings"][0]["location"] == {
         "file": "prod/network.tf",
         "line": 3,
