@@ -47,6 +47,7 @@ from crosswind.core.compare import (
     severity_of,
 )
 from crosswind.core.findings import Confidence, Severity
+from crosswind.core.scan import EXIT_CLEAN, EXIT_ERROR
 
 #: The history's own JSON contract, versioned the same way as the report.
 HISTORY_SCHEMA_VERSION = "1.0"
@@ -270,6 +271,11 @@ class History:
         times = self.resolve_times
         return float(median(times)) if times else None
 
+    @property
+    def exit_code(self) -> int:
+        """2 if the latest report has a hole in it, as `scan` and `compare` do."""
+        return EXIT_ERROR if self.failed_stacks else EXIT_CLEAN
+
     def summary(self) -> dict[str, Any]:
         oldest = self.oldest_open
         return {
@@ -284,6 +290,7 @@ class History:
             "median_days_to_resolve": self.median_days_to_resolve,
             "episodes_timed": len(self.resolve_times),
             "stacks_failed": len(self.failed_stacks),
+            "exit_code": self.exit_code,
         }
 
     def to_dict(self) -> dict[str, Any]:

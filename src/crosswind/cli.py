@@ -1,4 +1,4 @@
-"""The command line: `demo`, `scan`, `compare`, `accept`, `doctor`, `version`.
+"""The command line: `demo`, `scan`, `compare`, `history`, `accept`, `doctor`, `version`.
 
 This module owns all the I/O. Everything under `core/` returns values; the
 CLI is the only place that prints, writes a file, or chooses an exit code.
@@ -33,6 +33,7 @@ from crosswind.core import accept as accept_module
 from crosswind.core import compare as compare_module
 from crosswind.core import config as config_module
 from crosswind.core import discover as discover_module
+from crosswind.core import history as history_module
 from crosswind.core import ignore as ignore_module
 from crosswind.core import session as session_module
 from crosswind.core.attribution.lookup import CloudTrailLookup, NullLookup
@@ -41,6 +42,7 @@ from crosswind.core.config import ConfigError
 from crosswind.core.findings import Severity
 from crosswind.core.report import EXTENSIONS, FORMATS, render
 from crosswind.core.report.compare import COMPARE_FORMATS, COMPARE_RENDERERS
+from crosswind.core.report.history import HISTORY_FORMATS, HISTORY_RENDERERS
 from crosswind.core.scan import EXIT_ERROR, Report, ScanRequest
 from crosswind.core.scan import scan as run_scan
 from crosswind.core.severity import RuleError, load_rules
@@ -69,6 +71,7 @@ app = typer.Typer(
 #: is what a CI artifact wants.
 REPORT_STEM = "crosswind-report"
 COMPARE_STEM = "crosswind-compare"
+HISTORY_STEM = "crosswind-history"
 
 
 def _err(message: str) -> None:
@@ -503,6 +506,54 @@ def compare(
         output_dir,
         lambda fmt: COMPARE_RENDERERS[fmt](result),
         stem=COMPARE_STEM,
+    )
+    raise typer.Exit(result.exit_code)
+
+
+@app.command()
+def history(
+    reports: Annotated[
+        list[Path],
+        typer.Argument(
+            metavar="REPORT...",
+            help="`scan --format json` reports, or directories to search for them.",
+            show_default=False,
+        ),
+    ],
+    formats: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--format",
+            "-f",
+            help=f"Output format, repeatable. One of: {', '.join(HISTORY_FORMATS)}.",
+        ),
+    ] = None,
+    output_dir: Annotated[
+        Path | None,
+        typer.Option("--output-dir", "-o", help="Where to write file formats."),
+    ] = None,
+) -> None:
+    """Show how long drift has been open, and what came back after a fix.
+
+    Reads any number of files written by `crosswind scan --format json`, in
+    any order, or directories of them, and puts them on one timeline. Drift
+    only counts as resolved if a later report checked its stack and it was
+    gone. Exit 0, or 2 if the latest report has stacks it could not check or
+    a file could not be read.
+    """
+    chosen = _validate_formats(formats or ["terminal"], available=HISTORY_FORMATS)
+    try:
+        loaded, skipped = history_module.collect_reports(reports)
+        result = history_module.build_history(loaded, notes=skipped)
+    except (compare_module.CompareError, history_module.HistoryError) as exc:
+        _err(f"crosswind: {exc}")
+        raise typer.Exit(EXIT_ERROR) from exc
+
+    _emit(
+        chosen,
+        output_dir,
+        lambda fmt: HISTORY_RENDERERS[fmt](result),
+        stem=HISTORY_STEM,
     )
     raise typer.Exit(result.exit_code)
 

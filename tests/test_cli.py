@@ -631,6 +631,63 @@ def test_compare_reads_what_demo_writes(tmp_path: Path) -> None:
     assert "COULD NOT CHECK" in result.stdout
 
 
+# --- history ------------------------------------------------------------
+
+
+def _write_series(tmp_path: Path, *reports: dict) -> str:
+    for index, data in enumerate(reports):
+        path = tmp_path / "runs" / str(index) / "crosswind-report.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps(data), encoding="utf-8")
+    return str(tmp_path / "runs")
+
+
+def test_history_reads_a_directory_of_reports(tmp_path: Path) -> None:
+    runs = _write_series(
+        tmp_path,
+        _scan_report([], when="2026-11-03T09:00:00+00:00"),
+        _scan_report([_finding("aws_s3_bucket.a")], when="2026-11-04T09:00:00+00:00"),
+        _scan_report([_finding("aws_s3_bucket.a")], when="2026-11-09T09:00:00+00:00"),
+    )
+    result = invoke("history", runs)
+    assert result.exit_code == EXIT_CLEAN, result.output
+    assert "open: 5 days (first seen 2026-11-04 09:00, clear on 2026-11-03 09:00)" in result.stdout
+
+
+def test_history_exits_2_when_the_latest_run_has_a_hole(tmp_path: Path) -> None:
+    runs = _write_series(
+        tmp_path,
+        _scan_report([_finding("aws_s3_bucket.a")], when="2026-11-03T09:00:00+00:00"),
+        _scan_report([], status="failed", when="2026-11-04T09:00:00+00:00"),
+    )
+    result = invoke("history", runs, "-f", "json")
+    assert result.exit_code == EXIT_ERROR
+    data = json.loads(result.stdout)
+    assert (data["summary"]["resolved"], data["summary"]["unverified"]) == (0, 1)
+
+
+def test_history_refuses_a_directory_without_reports(tmp_path: Path) -> None:
+    result = invoke("history", str(tmp_path))
+    assert result.exit_code == EXIT_ERROR
+    assert "no scan reports" in result.stderr
+    assert result.stdout == ""
+
+
+def test_history_refuses_a_file_that_is_missing(tmp_path: Path) -> None:
+    result = invoke("history", str(tmp_path / "gone.json"))
+    assert result.exit_code == EXIT_ERROR
+    assert "could not read" in result.stderr
+
+
+def test_history_output_next_to_the_reports_is_not_read_back_in(tmp_path: Path) -> None:
+    """Writing the JSON history into the reports directory must not break it."""
+    runs = _write_series(tmp_path, _scan_report([], when="2026-11-03T09:00:00+00:00"))
+    assert invoke("history", runs, "-f", "json", "-o", runs).exit_code == EXIT_CLEAN
+    again = invoke("history", runs)
+    assert again.exit_code == EXIT_CLEAN
+    assert "1 report," in again.stdout
+
+
 # --- accept -------------------------------------------------------------
 
 
