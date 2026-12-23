@@ -666,6 +666,32 @@ def test_history_exits_2_when_the_latest_run_has_a_hole(tmp_path: Path) -> None:
     assert (data["summary"]["resolved"], data["summary"]["unverified"]) == (0, 1)
 
 
+def test_history_max_age_fails_on_old_drift(tmp_path: Path) -> None:
+    runs = _write_series(
+        tmp_path,
+        _scan_report([_finding("aws_s3_bucket.a", "low")], when="2026-11-03T09:00:00+00:00"),
+        _scan_report([_finding("aws_s3_bucket.a", "low")], when="2026-11-13T09:00:00+00:00"),
+    )
+    assert invoke("history", runs, "--max-age", "7").exit_code == EXIT_DRIFT
+    limited = invoke("history", runs, "--max-age", "7", "--min-severity", "high")
+    assert limited.exit_code == EXIT_CLEAN
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        ["--min-severity", "high"],
+        ["--max-age", "-1"],
+        ["--max-age", "7", "--min-severity", "severe"],
+    ],
+)
+def test_history_refuses_flags_that_mean_nothing(tmp_path: Path, flags: list[str]) -> None:
+    runs = _write_series(tmp_path, _scan_report([], when="2026-11-03T09:00:00+00:00"))
+    result = invoke("history", runs, *flags)
+    assert result.exit_code == EXIT_ERROR
+    assert result.stdout == ""
+
+
 def test_history_refuses_a_directory_without_reports(tmp_path: Path) -> None:
     result = invoke("history", str(tmp_path))
     assert result.exit_code == EXIT_ERROR

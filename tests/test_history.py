@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 
 from crosswind.core.compare import CompareError, parse_report
+from crosswind.core.findings import Severity
 from crosswind.core.history import (
     History,
     HistoryError,
@@ -75,9 +76,10 @@ def day(
     }
 
 
-def history(*reports: dict[str, Any]) -> History:
+def history(*reports: dict[str, Any], **kwargs: Any) -> History:
     return build_history(
-        [parse_report(data, source=f"{index}.json") for index, data in enumerate(reports)]
+        [parse_report(data, source=f"{index}.json") for index, data in enumerate(reports)],
+        **kwargs,
     )
 
 
@@ -291,6 +293,47 @@ def test_open_and_critical_sorts_first() -> None:
         day(2, finding("a.low", severity="low"), finding("a.crit")),
     )
     assert [item.address for item in result.timelines] == ["a.crit", "a.low", "a.gone"]
+
+
+# --- the age limit --------------------------------------------------------
+
+
+@pytest.mark.parametrize(("limit", "code"), [(7, 1), (8, 0), (None, 0)])
+def test_the_limit_is_more_than_not_at_least(limit: int | None, code: int) -> None:
+    result = history(day(1, finding()), day(9, finding()), max_age_days=limit)
+    assert result.exit_code == code
+
+
+def test_only_findings_at_the_threshold_can_be_overdue() -> None:
+    old = finding(severity="low")
+    result = history(day(1, old), day(9, old), max_age_days=1, age_threshold=Severity.HIGH)
+    assert result.overdue == ()
+
+
+def test_accepted_drift_is_never_overdue() -> None:
+    result = history(day(1, finding()), day(9, finding(accepted=True)), max_age_days=1)
+    assert result.exit_code == 0
+
+
+def test_resolved_drift_is_never_overdue() -> None:
+    assert history(day(1, finding()), day(9, finding()), day(10), max_age_days=1).exit_code == 0
+
+
+def test_leaving_a_stack_out_does_not_meet_the_limit() -> None:
+    result = history(
+        day(1, finding()), day(9, finding()), day(10, path="infra/other"), max_age_days=7
+    )
+    assert result.exit_code == 1
+
+
+def test_a_fix_restarts_the_clock() -> None:
+    result = history(day(1, finding()), day(8), day(9, finding()), max_age_days=7)
+    assert result.exit_code == 0
+
+
+def test_a_hole_beats_an_overdue_finding() -> None:
+    result = history(day(1, finding()), day(9, finding()), day(10, status="failed"), max_age_days=1)
+    assert (len(result.overdue), result.exit_code) == (1, 2)
 
 
 # --- reading a directory --------------------------------------------------

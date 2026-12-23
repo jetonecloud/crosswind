@@ -76,7 +76,7 @@ def render_history_terminal(history: History) -> str:
         for item in items[:TERMINAL_LIMIT]:
             lines.append(f"  [{item.severity.value.upper()}] {item.address}")
             lines.append(f"      stack: {item.stack}")
-            lines.extend(f"      {detail}" for detail in details(item))
+            lines.extend(f"      {detail}" for detail in details(history, item))
         if len(items) > TERMINAL_LIMIT:
             lines.append(f"  ... and {len(items) - TERMINAL_LIMIT} more (see --format json)")
         lines.append("")
@@ -136,6 +136,11 @@ def span(history: History) -> str:
 def facts(history: History) -> list[str]:
     """The answers a reader came for, one line each."""
     found: list[str] = []
+    if history.max_age_days is not None:
+        found.append(
+            f"Open for more than {plural(history.max_age_days, 'day')}, "
+            f"{history.age_threshold.value} or above: {len(history.overdue)}"
+        )
     oldest = history.oldest_open
     if oldest is not None:
         found.append(f"Open longest: {oldest.address}, {age(oldest)}")
@@ -157,7 +162,7 @@ def age(item: Timeline) -> str:
     return days if item.current.clear_before else f"at least {days}"
 
 
-def details(item: Timeline) -> list[str]:
+def details(history: History, item: Timeline) -> list[str]:
     """What is known about one finding, in the order a reader needs it."""
     episode = item.current
     lines: list[str] = []
@@ -176,6 +181,8 @@ def details(item: Timeline) -> list[str]:
             else f"first seen {since}, and no earlier report rules it out"
         )
         lines.append(f"open: {age(item)} ({start})")
+    if history.is_overdue(item):
+        lines.append(f"over the limit of {plural(history.max_age_days or 0, 'day')}")
     if item.standing is Standing.ACCEPTED:
         acceptance = item.latest.get("acceptance")
         if isinstance(acceptance, dict):
@@ -215,6 +222,13 @@ def unchecked(point: Point) -> str:
 def verdict(history: History) -> str:
     if history.failed_stacks:
         return "Exit 2: the latest report has stacks it could not check."
+    if history.max_age_days is not None:
+        limit = plural(history.max_age_days, "day")
+        level = history.age_threshold.value
+        if history.overdue:
+            count = plural(len(history.overdue), "finding")
+            return f"Exit 1: {count} at or above {level} open for more than {limit}."
+        return f"Exit 0: nothing at or above {level} has been open for more than {limit}."
     return "Exit 0: every stack in the latest report was checked."
 
 

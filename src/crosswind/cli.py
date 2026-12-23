@@ -532,19 +532,43 @@ def history(
         Path | None,
         typer.Option("--output-dir", "-o", help="Where to write file formats."),
     ] = None,
+    max_age: Annotated[
+        int | None,
+        typer.Option(
+            "--max-age",
+            min=0,
+            help="Exit 1 if drift has been open for more than this many days.",
+        ),
+    ] = None,
+    min_severity: Annotated[
+        str | None,
+        typer.Option(
+            "--min-severity",
+            help="With --max-age: only findings at or above this can fail.",
+        ),
+    ] = None,
 ) -> None:
     """Show how long drift has been open, and what came back after a fix.
 
     Reads any number of files written by `crosswind scan --format json`, in
     any order, or directories of them, and puts them on one timeline. Drift
     only counts as resolved if a later report checked its stack and it was
-    gone. Exit 0, or 2 if the latest report has stacks it could not check or
-    a file could not be read.
+    gone. Exit 0, 1 if something is older than `--max-age`, or 2 if the latest
+    report has stacks it could not check or a file could not be read.
     """
+    if min_severity and max_age is None:
+        raise typer.BadParameter("only has a meaning with --max-age.", param_hint="--min-severity")
+    try:
+        threshold = Severity.parse(min_severity) if min_severity else Severity.LOW
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc), param_hint="--min-severity") from exc
+
     chosen = _validate_formats(formats or ["terminal"], available=HISTORY_FORMATS)
     try:
         loaded, skipped = history_module.collect_reports(reports)
-        result = history_module.build_history(loaded, notes=skipped)
+        result = history_module.build_history(
+            loaded, notes=skipped, max_age_days=max_age, age_threshold=threshold
+        )
     except (compare_module.CompareError, history_module.HistoryError) as exc:
         _err(f"crosswind: {exc}")
         raise typer.Exit(EXIT_ERROR) from exc

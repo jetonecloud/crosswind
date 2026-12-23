@@ -64,8 +64,8 @@ def report(day: int, *findings: dict[str, Any], failed: tuple[str, ...] = ()) ->
     }
 
 
-def build(*reports: dict[str, Any]) -> History:
-    return build_history([parse_report(data, source="r.json") for data in reports])
+def build(*reports: dict[str, Any], **kwargs: Any) -> History:
+    return build_history([parse_report(data, source="r.json") for data in reports], **kwargs)
 
 
 def sample() -> History:
@@ -140,6 +140,23 @@ def test_a_series_with_no_drift_says_so() -> None:
     assert "no drift in any report" in render_history_terminal(build(report(1), report(2)))
 
 
+@pytest.mark.parametrize("fmt", [fmt for fmt in HISTORY_FORMATS if fmt != "json"])
+def test_every_readable_format_marks_what_is_over_the_limit(fmt: str) -> None:
+    old = finding("aws_lb.old")
+    text = HISTORY_RENDERERS[fmt](build(report(1, old), report(9, old), max_age_days=7))
+    assert "over the limit of 7 days" in text
+    assert "Exit 1: 1 finding at or above low open for more than 7 days." in text
+
+
+def test_json_marks_what_is_over_the_limit() -> None:
+    old = finding("aws_lb.old")
+    history = build(report(1, old), report(9, old), max_age_days=7)
+    data = json.loads(render_history_json(history))
+    assert (data["max_age_days"], data["age_threshold"]) == (7, "low")
+    assert data["findings"][0]["overdue"] is True
+    assert (data["summary"]["overdue"], data["summary"]["exit_code"]) == (1, 1)
+
+
 def test_json_is_versioned_and_complete() -> None:
     data = json.loads(render_history_json(sample()))
     assert (data["kind"], data["schema_version"]) == ("history", "1.0")
@@ -151,6 +168,7 @@ def test_json_is_versioned_and_complete() -> None:
         "unverified": 1,
         "resolved": 1,
         "recurring": 1,
+        "overdue": 0,
         "oldest_open_days": 8,
         "median_days_to_resolve": 3.0,
         "episodes_timed": 2,

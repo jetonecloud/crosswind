@@ -47,7 +47,7 @@ from crosswind.core.compare import (
     severity_of,
 )
 from crosswind.core.findings import Confidence, Severity
-from crosswind.core.scan import EXIT_CLEAN, EXIT_ERROR
+from crosswind.core.scan import EXIT_CLEAN, EXIT_DRIFT, EXIT_ERROR
 
 #: The history's own JSON contract, versioned the same way as the report.
 HISTORY_SCHEMA_VERSION = "1.0"
@@ -231,6 +231,11 @@ class History:
     timelines: tuple[Timeline, ...]
     account: str | None = None
     notes: tuple[str, ...] = ()
+    #: Drift known to have been open for more days than this is overdue.
+    #: `None` when no limit was asked for.
+    max_age_days: int | None = None
+    #: Only findings at or above this can be overdue.
+    age_threshold: Severity = Severity.LOW
 
     def of(self, standing: Standing) -> tuple[Timeline, ...]:
         return tuple(item for item in self.timelines if item.standing is standing)
@@ -271,10 +276,35 @@ class History:
         times = self.resolve_times
         return float(median(times)) if times else None
 
+    def is_overdue(self, item: Timeline) -> bool:
+        """Has this been open longer than the limit?
+
+        Drift that dropped out of sight still counts, by the time it is known
+        to have been open. Otherwise a stack left out of the latest run would
+        be a way to meet the limit. Accepted drift does not: somebody has
+        already put a date on it.
+        """
+        return (
+            self.max_age_days is not None
+            and item.standing in (Standing.OPEN, Standing.UNVERIFIED)
+            and not is_accepted(item.latest)
+            and item.severity.at_least(self.age_threshold)
+            and item.current.days > self.max_age_days
+        )
+
+    @property
+    def overdue(self) -> tuple[Timeline, ...]:
+        return tuple(item for item in self.timelines if self.is_overdue(item))
+
     @property
     def exit_code(self) -> int:
-        """2 if the latest report has a hole in it, as `scan` and `compare` do."""
-        return EXIT_ERROR if self.failed_stacks else EXIT_CLEAN
+        """0, 1 if anything is overdue, 2 if the latest report has a hole.
+
+        2 beats 1 as it does in `scan` and `compare`.
+        """
+        if self.failed_stacks:
+            return EXIT_ERROR
+        return EXIT_DRIFT if self.overdue else EXIT_CLEAN
 
     def summary(self) -> dict[str, Any]:
         oldest = self.oldest_open
@@ -286,6 +316,7 @@ class History:
             "unverified": len(self.of(Standing.UNVERIFIED)),
             "resolved": len(self.of(Standing.RESOLVED)),
             "recurring": len(self.recurring),
+            "overdue": len(self.overdue),
             "oldest_open_days": oldest.current.days if oldest else None,
             "median_days_to_resolve": self.median_days_to_resolve,
             "episodes_timed": len(self.resolve_times),
@@ -301,11 +332,15 @@ class History:
             "from": self.start.isoformat(),
             "to": self.end.isoformat(),
             "account": self.account,
+            "max_age_days": self.max_age_days,
+            "age_threshold": self.age_threshold.value,
             "summary": self.summary(),
             "notes": list(self.notes),
             "failed_stacks": list(self.failed_stacks),
             "trend": [point.to_dict() for point in self.points],
-            "findings": [item.to_dict() for item in self.timelines],
+            "findings": [
+                {**item.to_dict(), "overdue": self.is_overdue(item)} for item in self.timelines
+            ],
         }
 
 
@@ -327,7 +362,13 @@ class _Snapshot:
         return absence_reason(finding, seen_in.stacks, self.stacks, self.floor)
 
 
-def build_history(reports: Sequence[ReportFile], *, notes: Sequence[str] = ()) -> History:
+def build_history(
+    reports: Sequence[ReportFile],
+    *,
+    notes: Sequence[str] = (),
+    max_age_days: int | None = None,
+    age_threshold: Severity = Severity.LOW,
+) -> History:
     """Put reports on one timeline, in whatever order they were given."""
     if not reports:
         raise HistoryError("there are no reports to build a history from.")
@@ -348,6 +389,8 @@ def build_history(reports: Sequence[ReportFile], *, notes: Sequence[str] = ()) -
         timelines=tuple(timelines),
         account=account,
         notes=(*notes, *_notes(snapshots, dropped)),
+        max_age_days=max_age_days,
+        age_threshold=age_threshold,
     )
 
 
