@@ -237,10 +237,23 @@ jobs:
           sys.exit(1 if failed else 0)
           PY
 
+      - uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_version: 1.13.2
+
+      - name: Make some real drift
+        working-directory: examples/stacks
+        run: |
+          set -euo pipefail
+          tofu init -input=false
+          tofu apply -auto-approve -input=false
+          echo "changed by hand" > out/notes.txt
+
       - name: The action runs end to end against a local stack
         id: local-action
         # Exercises the real composite action: install, scan, job summary,
-        # artifact, exit-code handling. No AWS, so no role-arn.
+        # exit-code handling. No AWS, so no role-arn. The scan exits 1 here,
+        # and with `fail-on-drift: false` the action has to pass anyway.
         uses: ./
         with:
           path: examples/stacks
@@ -249,13 +262,16 @@ jobs:
           formats: markdown,json,sarif
           upload-artifact: false
           binary: tofu
-        continue-on-error: true
 
-      - name: The action wrote a SARIF report
+      - name: The action reported the drift and wrote a SARIF report
         env:
+          FINDINGS: ${{ steps.local-action.outputs.findings }}
+          FAILED: ${{ steps.local-action.outputs.failed-stacks }}
           SARIF: ${{ steps.local-action.outputs.report-sarif }}
         run: |
           set -euo pipefail
+          test "$FINDINGS" -ge 1
+          test "$FAILED" = 0
           test -n "$SARIF"
           python - "$SARIF" <<'PY'
           import json, sys
