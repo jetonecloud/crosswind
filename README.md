@@ -57,6 +57,18 @@ crosswind compare monday.json friday.json
 
 Shows what is new, changed, still there, resolved, or not verified.
 
+## Drift over time
+
+```sh
+crosswind history runs/                                      # a folder of JSON reports
+crosswind history runs/ --max-age 14 --min-severity high     # exit 1 if anything is older
+```
+
+Keep the JSON report from each run, and this shows how long each finding has
+been open, what was fixed, and what came back. It also remembers who made a
+change after CloudTrail has forgotten. `--format html` adds a trend chart. See
+[`docs/history.md`](docs/history.md).
+
 ## Known drift
 
 Some drift is known and staying for now. Accept it with a reason and an end
