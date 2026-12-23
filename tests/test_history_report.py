@@ -18,6 +18,7 @@ from crosswind.core.report.history import (
     HISTORY_FORMATS,
     HISTORY_RENDERERS,
     render_history_json,
+    render_history_markdown,
     render_history_terminal,
 )
 
@@ -134,6 +135,32 @@ def test_terminal_caps_long_lists(monkeypatch: pytest.MonkeyPatch) -> None:
     text = render_history_terminal(sample())
     assert "... and 1 more" in text
     assert "... 2 earlier" in text
+
+
+def test_markdown_collapses_what_was_dealt_with() -> None:
+    text = render_history_markdown(sample())
+    assert "> [!WARNING]" in text
+    assert "<details><summary>Resolved (1)</summary>" in text
+    assert "### Open (2)" in text
+
+
+def test_markdown_escapes_what_would_break_a_table() -> None:
+    text = render_history_markdown(build(report(1, finding('aws_lb.x["a|<b>"]'))))
+    assert "a\\|&lt;b&gt;" in text
+
+
+def test_markdown_caps_long_lists(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(history_report, "MARKDOWN_LIMIT", 1)
+    text = render_history_markdown(sample())
+    assert "1 more in the JSON history" in text
+    assert "3 earlier in the JSON history" in text
+
+
+def test_markdown_stays_under_the_job_summary_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(history_report, "MAX_CHARS", 600)
+    text = render_history_markdown(sample())
+    assert "Truncated" in text
+    assert len(text) < 700
 
 
 def test_a_series_with_no_drift_says_so() -> None:

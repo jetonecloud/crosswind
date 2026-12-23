@@ -21,9 +21,14 @@ from crosswind.core.accept import describe as describe_acceptance
 from crosswind.core.compare import unverified_reason
 from crosswind.core.findings import Severity
 from crosswind.core.history import History, Point, Standing, Timeline
+from crosswind.core.report.compare import MAX_CHARS
+from crosswind.core.report.markdown import _cell
 
 #: Findings per section in the terminal.
 TERMINAL_LIMIT = 15
+
+#: Findings per section, and reports on the trend, in Markdown.
+MARKDOWN_LIMIT = 50
 
 #: Reports on the terminal's trend, most recent last.
 TREND_LIMIT = 14
@@ -105,6 +110,75 @@ def _trend(history: History) -> list[str]:
             f"{counts[2]:>6}  {counts[3]:>4}  {point.total:>5}  {point.accepted:>8}{gap}"
         )
     return [*lines, ""]
+
+
+# --- markdown -------------------------------------------------------------
+
+
+def render_history_markdown(history: History) -> str:
+    blocks: list[str] = [f"## Crosswind history: {headline(history)}", span(history) + "."]
+
+    if history.failed_stacks:
+        rows = "\n".join(f"- `{_cell(path)}`" for path in history.failed_stacks)
+        blocks.append(
+            f"> [!WARNING]\n> **{plural(len(history.failed_stacks), 'stack')} could not be "
+            f"checked in the latest report.** Nothing here can promise anything about "
+            f"them.\n\n{rows}"
+        )
+
+    if found := facts(history):
+        blocks.append("\n".join(f"- {_cell(fact)}" for fact in found))
+
+    for standing in ORDER:
+        items = history.of(standing)
+        if not items:
+            continue
+        rows = "\n".join(
+            f"| {item.severity.value} | `{_cell(item.address)}` | `{_cell(item.stack)}` | "
+            f"{'<br>'.join(_cell(detail) for detail in details(history, item))} |"
+            for item in items[:MARKDOWN_LIMIT]
+        )
+        body = (
+            f"{EXPLAINERS[standing]}\n\n"
+            f"| Severity | Resource | Stack | Timeline |\n|---|---|---|---|\n{rows}"
+        )
+        if len(items) > MARKDOWN_LIMIT:
+            body += f"\n\n_{len(items) - MARKDOWN_LIMIT} more in the JSON history._"
+        title = f"{HEADINGS[standing]} ({len(items)})"
+        blocks.append(
+            _collapsed(title, body) if standing is Standing.RESOLVED else f"### {title}\n\n{body}"
+        )
+
+    blocks.append(_collapsed("Trend", _trend_table(history)))
+    if history.notes:
+        blocks.append("\n>\n".join(f"> {_cell(note)}" for note in history.notes))
+    blocks.append(f"_{verdict(history)}_")
+
+    text = "\n\n".join(blocks).rstrip() + "\n"
+    if len(text) > MAX_CHARS:
+        cut = text[:MAX_CHARS].rsplit("\n\n", 1)[0]
+        text = cut + "\n\n> Truncated to fit GitHub's job summary limit. The JSON has it all.\n"
+    return text
+
+
+def _collapsed(title: str, body: str) -> str:
+    return f"<details><summary>{title}</summary>\n\n{body}\n\n</details>"
+
+
+def _trend_table(history: History) -> str:
+    points = history.points[-MARKDOWN_LIMIT:]
+    rows = [
+        "| Report | Critical | High | Medium | Low | Total | Accepted | |",
+        "|---|---:|---:|---:|---:|---:|---:|---|",
+    ]
+    for point in points:
+        counts = " | ".join(str(point.counts[level.value]) for level in Severity)
+        gap = unchecked(point) if point.failed_stacks else ""
+        when = moment(point.generated_at)
+        rows.append(f"| {when} | {counts} | {point.total} | {point.accepted} | {gap} |")
+    if len(history.points) > len(points):
+        rows.append(f"\n_{len(history.points) - len(points)} earlier in the JSON history._")
+    return "\n".join(rows)
 
 
 # --- json -----------------------------------------------------------------
@@ -247,6 +321,7 @@ def times(count: int) -> str:
 #: Format name to renderer, validated by the CLI like `RENDERERS`.
 HISTORY_RENDERERS: dict[str, Callable[[History], str]] = {
     "terminal": render_history_terminal,
+    "markdown": render_history_markdown,
     "json": render_history_json,
 }
 
@@ -257,5 +332,6 @@ __all__ = [
     "HISTORY_FORMATS",
     "HISTORY_RENDERERS",
     "render_history_json",
+    "render_history_markdown",
     "render_history_terminal",
 ]
