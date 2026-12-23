@@ -33,17 +33,29 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import Enum
+from pathlib import Path
 from statistics import median
 from typing import Any
 
 from crosswind.core.accept import fingerprint_of
-from crosswind.core.compare import ReportFile, absence_reason, is_accepted, severity_of
+from crosswind.core.compare import (
+    CompareError,
+    ReportFile,
+    absence_reason,
+    is_accepted,
+    load_report,
+    severity_of,
+)
 from crosswind.core.findings import Confidence, Severity
 
 #: The history's own JSON contract, versioned the same way as the report.
 HISTORY_SCHEMA_VERSION = "1.0"
 
 _DAY_SECONDS = 86_400
+
+#: Files skipped in a directory that are named one by one before the rest
+#: are only counted.
+SKIPPED_LIMIT = 5
 
 
 class HistoryError(Exception):
@@ -332,6 +344,58 @@ def build_history(reports: Sequence[ReportFile], *, notes: Sequence[str] = ()) -
     )
 
 
+def collect_reports(paths: Sequence[Path]) -> tuple[list[ReportFile], tuple[str, ...]]:
+    """Read reports from files and directories, with notes on what was skipped.
+
+    A file named outright has to be a report, so a problem with one is an
+    error. A directory is searched for `*.json` at any depth, which is how a
+    set of downloaded CI artifacts is laid out, and will have other things in
+    it. Those are skipped, and named: a report that could not be read is a
+    gap in the timeline, and the reader should know it is there.
+    """
+    reports: list[ReportFile] = []
+    skipped: list[str] = []
+    seen: set[Path] = set()
+    for path in paths:
+        if not path.is_dir():
+            if _unseen(path, seen):
+                reports.append(load_report(path))
+            continue
+        found = 0
+        for candidate in sorted(path.rglob("*.json")):
+            if not candidate.is_file():
+                continue
+            if not _unseen(candidate, seen):
+                found += 1
+                continue
+            try:
+                reports.append(load_report(candidate))
+                found += 1
+            except CompareError as exc:
+                skipped.append(str(exc))
+        if not found:
+            raise HistoryError(
+                f"no scan reports found under {path}. Save them with "
+                f"`crosswind scan --format json`."
+            )
+    return reports, _skipped_notes(skipped)
+
+
+def _unseen(path: Path, seen: set[Path]) -> bool:
+    resolved = path.resolve()
+    if resolved in seen:
+        return False
+    seen.add(resolved)
+    return True
+
+
+def _skipped_notes(skipped: Sequence[str]) -> tuple[str, ...]:
+    notes = [f"Skipped: {message}" for message in skipped[:SKIPPED_LIMIT]]
+    if len(skipped) > SKIPPED_LIMIT:
+        notes.append(f"Skipped {len(skipped) - SKIPPED_LIMIT} more files that are not reports.")
+    return tuple(notes)
+
+
 def _ordered(reports: Sequence[ReportFile]) -> tuple[list[_Snapshot], int]:
     """Oldest first, with copies of the same report dropped."""
     snapshots: list[_Snapshot] = []
@@ -558,5 +622,6 @@ __all__ = [
     "Standing",
     "Timeline",
     "build_history",
+    "collect_reports",
     "whole_days",
 ]

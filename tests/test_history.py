@@ -7,13 +7,22 @@ middle, and an age is a lower bound.
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 import pytest
 
-from crosswind.core.compare import parse_report
-from crosswind.core.history import History, HistoryError, Standing, Timeline, build_history
+from crosswind.core.compare import CompareError, parse_report
+from crosswind.core.history import (
+    History,
+    HistoryError,
+    Standing,
+    Timeline,
+    build_history,
+    collect_reports,
+)
 
 ADDRESS = "aws_security_group.web"
 
@@ -282,3 +291,55 @@ def test_open_and_critical_sorts_first() -> None:
         day(2, finding("a.low", severity="low"), finding("a.crit")),
     )
     assert [item.address for item in result.timelines] == ["a.crit", "a.low", "a.gone"]
+
+
+# --- reading a directory --------------------------------------------------
+
+
+def save(path: Path, data: Any) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(data if isinstance(data, str) else json.dumps(data), encoding="utf-8")
+    return path
+
+
+def test_a_directory_is_searched_at_any_depth(tmp_path: Path) -> None:
+    save(tmp_path / "run-1" / "crosswind-report.json", day(1))
+    save(tmp_path / "run-2" / "crosswind-report.json", day(2))
+    reports, notes = collect_reports([tmp_path])
+    assert len(reports) == 2
+    assert notes == ()
+
+
+def test_other_json_in_a_directory_is_skipped_and_named(tmp_path: Path) -> None:
+    save(tmp_path / "report.json", day(1))
+    save(tmp_path / "package.json", {"name": "other"})
+    save(tmp_path / "cut-short.json", '{"tool": "crossw')
+    reports, notes = collect_reports([tmp_path])
+    assert len(reports) == 1
+    assert len(notes) == 2
+    assert any("cut-short.json" in note for note in notes)
+
+
+def test_many_skipped_files_are_summed_up(tmp_path: Path) -> None:
+    save(tmp_path / "report.json", day(1))
+    for index in range(9):
+        save(tmp_path / f"other-{index}.json", {})
+    _, notes = collect_reports([tmp_path])
+    assert len(notes) == 6
+    assert "4 more" in notes[-1]
+
+
+def test_a_file_named_outright_must_be_a_report(tmp_path: Path) -> None:
+    with pytest.raises(CompareError):
+        collect_reports([save(tmp_path / "package.json", {})])
+
+
+def test_a_directory_with_no_reports_is_an_error(tmp_path: Path) -> None:
+    save(tmp_path / "package.json", {})
+    with pytest.raises(HistoryError, match="no scan reports"):
+        collect_reports([tmp_path])
+
+
+def test_a_file_reached_twice_is_read_once(tmp_path: Path) -> None:
+    path = save(tmp_path / "report.json", day(1))
+    assert len(collect_reports([path, tmp_path])[0]) == 1
