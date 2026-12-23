@@ -230,9 +230,10 @@ runs:
         CROSSWIND_EXCLUDES: ${{ inputs.exclude }}
         CROSSWIND_CODE_SCANNING: ${{ inputs.code-scanning }}
       run: |
-        # Not `set -e`: the whole point is to capture a non-zero exit code
-        # and decide what it means, rather than die on it.
-        set -uo pipefail
+        # `set +e`, spelled out: GitHub starts this shell with `-e`, and the
+        # whole point is to capture a non-zero exit code and decide what it
+        # means, rather than die on it.
+        set +e -uo pipefail
 
         args=(scan
           --path "$CROSSWIND_PATH"
