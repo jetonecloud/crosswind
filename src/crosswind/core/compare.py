@@ -216,11 +216,11 @@ class Entry:
 
     @property
     def severity(self) -> Severity:
-        return _severity(self.current)
+        return severity_of(self.current)
 
     @property
     def severity_before(self) -> Severity | None:
-        return _severity(self.before) if self.before is not None else None
+        return severity_of(self.before) if self.before is not None else None
 
     @property
     def worsened(self) -> bool:
@@ -233,7 +233,7 @@ class Entry:
     @property
     def accepted(self) -> bool:
         """Is the finding in the later report with an acceptance in force?"""
-        return self.after is not None and _accepted(self.after)
+        return self.after is not None and is_accepted(self.after)
 
     @property
     def lapsed(self) -> bool:
@@ -246,8 +246,8 @@ class Entry:
         return (
             self.before is not None
             and self.after is not None
-            and _accepted(self.before)
-            and not _accepted(self.after)
+            and is_accepted(self.before)
+            and not is_accepted(self.after)
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -415,7 +415,7 @@ def compare(
     for key, previous in old_findings.items():
         if key in new_findings:
             continue
-        why = _why_unverified(previous, old_stacks, new_stacks, floor)
+        why = absence_reason(previous, old_stacks, new_stacks, floor)
         entries.append(
             Entry(
                 id=key,
@@ -449,20 +449,25 @@ def compare(
     )
 
 
-def _why_unverified(
+def absence_reason(
     finding: Mapping[str, Any],
     old_stacks: Mapping[str, Mapping[str, Any]],
     new_stacks: Mapping[str, Mapping[str, Any]],
     floor: Severity,
 ) -> str | None:
-    """Why a vanished finding cannot be called resolved, or None if it can."""
+    """Why a vanished finding cannot be called resolved, or None if it can.
+
+    `old_stacks` are from the report that has the finding, `new_stacks` and
+    `floor` from the one that does not. `history` asks the same question of
+    every report in a series, so there is one answer to it.
+    """
     path = str(finding.get("stack", ""))
     stack = new_stacks.get(path)
     if stack is None:
         return "stack_not_scanned"
     if _failed(stack):
         return "stack_failed"
-    if not _severity(finding).at_least(floor):
+    if not severity_of(finding).at_least(floor):
         return "below_threshold"
     old_stack = old_stacks.get(path)
     old_ignored = _int(old_stack.get("ignored")) if old_stack else 0
@@ -479,7 +484,7 @@ def _differences(before: Mapping[str, Any], after: Mapping[str, Any]) -> tuple[s
     and neither means the drift itself moved.
     """
     found: list[str] = []
-    old_severity, new_severity = _severity(before), _severity(after)
+    old_severity, new_severity = severity_of(before), severity_of(after)
     if old_severity is not new_severity:
         found.append(f"severity {old_severity.value} -> {new_severity.value}")
 
@@ -501,11 +506,11 @@ def _differences(before: Mapping[str, Any], after: Mapping[str, Any]) -> tuple[s
     if moved:
         found.append(f"different value now: {', '.join(moved)}")
 
-    was_accepted, is_accepted = _accepted(before), _accepted(after)
+    accepted_before, accepted_after = is_accepted(before), is_accepted(after)
     acceptance = after.get("acceptance")
-    if is_accepted and not was_accepted and isinstance(acceptance, dict):
+    if accepted_after and not accepted_before and isinstance(acceptance, dict):
         found.append(f"now {describe_acceptance(acceptance)}")
-    elif was_accepted and not is_accepted:
+    elif accepted_before and not accepted_after:
         if isinstance(acceptance, dict):
             found.append(f"counted again: {describe_acceptance(acceptance)}")
         else:
@@ -580,7 +585,7 @@ def _sort_key(entry: Entry) -> tuple[Any, ...]:
     return (_DELTA_ORDER[entry.delta], entry.severity.rank, entry.stack, entry.address)
 
 
-def _severity(finding: Mapping[str, Any]) -> Severity:
+def severity_of(finding: Mapping[str, Any]) -> Severity:
     value = finding.get("severity")
     try:
         return Severity.parse(value) if isinstance(value, str) else Severity.LOW
@@ -588,7 +593,7 @@ def _severity(finding: Mapping[str, Any]) -> Severity:
         return Severity.LOW
 
 
-def _accepted(finding: Mapping[str, Any]) -> bool:
+def is_accepted(finding: Mapping[str, Any]) -> bool:
     """Does this finding, as a report recorded it, have an acceptance in force?"""
     acceptance = finding.get("acceptance")
     return (
@@ -619,8 +624,11 @@ __all__ = [
     "Entry",
     "ReportFile",
     "UNVERIFIED_REASONS",
+    "absence_reason",
     "compare",
+    "is_accepted",
     "load_report",
     "parse_report",
+    "severity_of",
     "unverified_reason",
 ]
