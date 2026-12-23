@@ -482,6 +482,46 @@ def test_an_unreadable_stack_directory_is_reported_not_crashed(
         (target / "main.tf").chmod(stat.S_IRUSR | stat.S_IWUSR)
 
 
+@needs_binary
+def test_a_series_of_real_scans_makes_a_history(stack: Path, tmp_path: Path) -> None:
+    """Drift, a fix, the same drift again, then a stack that will not load.
+
+    Read back from the JSON files, the way `crosswind history` gets them.
+    """
+    from crosswind.core.history import Standing, build_history, collect_reports
+
+    notes = stack / "out" / "notes.txt"
+    original = notes.read_bytes()
+    runs = tmp_path / "runs"
+
+    def save(name: str) -> None:
+        target = runs / name / "crosswind-report.json"
+        target.parent.mkdir(parents=True)
+        target.write_text(render(scan_stack(stack), "json"), encoding="utf-8")
+
+    notes.write_text("edited by hand\n")
+    save("1-drifted")
+    notes.write_bytes(original)
+    save("2-fixed")
+    notes.write_text("edited by hand\n")
+    save("3-again")
+
+    reports, skipped = collect_reports([runs])
+    assert skipped == ()
+    (item,) = build_history(reports).timelines
+    assert (item.address, item.standing) == ("local_file.notes", Standing.OPEN)
+    assert item.recurrences == 1
+    assert item.current.clear_before is not None
+
+    (stack / "broken.tf").write_text("nonsense {{{\n")
+    save("4-broken")
+
+    result = build_history(collect_reports([runs])[0])
+    (item,) = result.timelines
+    assert (item.standing, item.reason) == (Standing.UNVERIFIED, "stack_failed")
+    assert result.exit_code == EXIT_ERROR
+
+
 # --- the binary itself --------------------------------------------------
 
 
