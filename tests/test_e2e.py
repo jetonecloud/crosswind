@@ -569,3 +569,104 @@ def test_the_report_records_which_binary_ran(stack: Path) -> None:
     report = scan_stack(stack)
     assert BINARY is not None
     assert BINARY.flavour in (report.stacks[0].binary or "")
+
+
+# --- adopting drift -------------------------------------------------------
+
+#: `terraform_data` is built in, needs no provider, and keeps any value it is
+#: given in state, so it can stand for a resource somebody changed by hand.
+ADOPT_TF = """\
+resource "terraform_data" "web" {
+  input = {
+    size  = "small"
+    ports = [
+      443,
+      8080 # admin
+    ]
+    tags = { Name = "web" }
+  }
+}
+
+module "db" {
+  source = "./db"
+  disk   = 20
+}
+"""
+
+ADOPT_MODULE_TF = """\
+variable "disk" { type = number }
+
+resource "terraform_data" "disk" {
+  input = var.disk
+}
+"""
+
+
+@needs_binary
+@pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
+def test_an_adopted_patch_leaves_terraform_nothing_to_do(tmp_path: Path) -> None:
+    """The promise, checked by Terraform and git rather than by us.
+
+    Reality is built by applying the code with the drift in it. The code is
+    then put back, which is where somebody with drift is: `plan` wants to
+    undo it. After the patch, `plan` has nothing left to do.
+    """
+    from crosswind.core.adopt import Status, adopt
+    from crosswind.core.report.adopt import render_adopt_patch
+
+    stack = tmp_path / "app"
+    (stack / "db").mkdir(parents=True)
+    (stack / "db" / "main.tf").write_text(ADOPT_MODULE_TF)
+    main = stack / "main.tf"
+    real = (
+        ADOPT_TF.replace('"small"', '"it\'s ${big}"'.replace("${", "$${"))
+        .replace("8080", "9090, 22")
+        .replace('"web" }', '"web", "k8s.io/team" = "ops" }')
+        .replace("= 20", "= 50")
+    )
+    main.write_text(real)
+    assert _run(["init", "-no-color"], stack).returncode == 0
+    applied = _run(["apply", "-auto-approve", "-no-color"], stack)
+    assert applied.returncode == 0, applied.stderr
+    main.write_text(ADOPT_TF)
+    plan_args = ["plan", "-detailed-exitcode", "-no-color"]
+    assert _run(plan_args, stack).returncode == 2
+
+    def drifted(address: str, *rows: tuple[str, object, object]) -> dict[str, object]:
+        changes = [{"path": path, "before": old, "after": new} for path, old, new in rows]
+        return {
+            "id": f"app::{address}",
+            "address": address,
+            "stack": "app",
+            "drift_kind": "changed",
+            "recommendation": "update_code",
+            "changes": changes,
+        }
+
+    findings = [
+        drifted(
+            "terraform_data.web",
+            ("input.size", "small", "it's ${big}"),
+            ("input.ports.1", 8080, 9090),
+            ("input.ports.2", None, 22),
+            ("input.tags.k8s.io/team", None, "ops"),
+        ),
+        drifted("module.db.terraform_data.disk", ("input", 20, 50)),
+    ]
+    plan = adopt({"stacks": [{"path": "app", "findings": findings}]}, tmp_path)
+    assert plan.items(Status.BY_HAND) == ()
+
+    for args, given in ((["init", "-q"], ""), (["apply"], render_adopt_patch(plan))):
+        done = subprocess.run(  # noqa: S603 - fixed argv, a temporary repository
+            ["git", *args],  # noqa: S607
+            cwd=tmp_path,
+            input=given,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+        assert done.returncode == 0, done.stderr
+
+    after = _run(plan_args, stack)
+    assert after.returncode == 0, after.stdout + after.stderr
