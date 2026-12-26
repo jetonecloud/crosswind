@@ -24,6 +24,7 @@ GITHUB_BASH = ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail"]
 
 FAKE = """#!/usr/bin/env bash
 mkdir -p reports
+printf '%s\n' "$@" > args
 cp "$FAKE_REPORT" reports/crosswind-report.json
 echo '{}' > reports/crosswind-report.sarif
 exit "$FAKE_CODE"
@@ -41,6 +42,40 @@ def scan_step() -> str:
 def test_the_scan_step_survives_every_exit_code_and_sets_its_outputs(
     tmp_path: Path, code: int
 ) -> None:
+    result = run_step(tmp_path, code)
+    assert result.returncode == 0, result.stderr
+    found = dict(line.split("=", 1) for line in (tmp_path / "outputs").read_text().splitlines())
+    assert found == {
+        "exit-code": str(code),
+        "report-json": "reports/crosswind-report.json",
+        "findings": "3",
+        "critical": "1",
+        "failed-stacks": "0",
+        "report-sarif": "reports/crosswind-report.sarif",
+    }
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("", []),
+        ("all", ["--all-workspaces"]),
+        ("prod", ["--workspace", "prod"]),
+        ("prod, staging", ["--workspace", "prod", "--workspace", "staging"]),
+    ],
+)
+def test_the_workspaces_input_becomes_flags(
+    tmp_path: Path, value: str, expected: list[str]
+) -> None:
+    result = run_step(tmp_path, 0, CROSSWIND_WORKSPACES=value)
+    assert result.returncode == 0, result.stderr
+    args = (tmp_path / "args").read_text().splitlines()
+    at = args.index("--no-attribution") + 1
+    assert args[at:] == expected
+
+
+def run_step(tmp_path: Path, code: int, **inputs: str) -> subprocess.CompletedProcess[str]:
+    """The scan step's own script, with a stand-in for the binary."""
     binary = tmp_path / "bin" / "crosswind"
     binary.parent.mkdir()
     binary.write_text(FAKE, encoding="utf-8")
@@ -50,16 +85,14 @@ def test_the_scan_step_survives_every_exit_code_and_sets_its_outputs(
     report.write_text(json.dumps({"summary": summary}), encoding="utf-8")
     script = tmp_path / "step.sh"
     script.write_text(scan_step(), encoding="utf-8")
-    outputs = tmp_path / "outputs"
-
-    empty = ("BINARY", "CONFIG", "ROLE_ARN", "REGION", "VAR_FILES", "EXCLUDES")
-    result = subprocess.run(  # noqa: S603 - our own action, against a stand-in binary
+    empty = ("BINARY", "CONFIG", "ROLE_ARN", "REGION", "VAR_FILES", "EXCLUDES", "WORKSPACES")
+    return subprocess.run(  # noqa: S603 - our own action, against a stand-in binary
         [*GITHUB_BASH, str(script)],
         cwd=tmp_path,
         env={
             **os.environ,
             "PATH": f"{binary.parent}{os.pathsep}{os.environ['PATH']}",
-            "GITHUB_OUTPUT": str(outputs),
+            "GITHUB_OUTPUT": str(tmp_path / "outputs"),
             "FAKE_REPORT": str(report),
             "FAKE_CODE": str(code),
             "CROSSWIND_PATH": ".",
@@ -69,20 +102,10 @@ def test_the_scan_step_survives_every_exit_code_and_sets_its_outputs(
             "CROSSWIND_CONCURRENCY": "4",
             "CROSSWIND_CODE_SCANNING": "false",
             **{f"CROSSWIND_{name}": "" for name in empty},
+            **inputs,
         },
         capture_output=True,
         text=True,
         check=False,
         timeout=60,
     )
-
-    assert result.returncode == 0, result.stderr
-    found = dict(line.split("=", 1) for line in outputs.read_text().splitlines())
-    assert found == {
-        "exit-code": str(code),
-        "report-json": "reports/crosswind-report.json",
-        "findings": "3",
-        "critical": "1",
-        "failed-stacks": "0",
-        "report-sarif": "reports/crosswind-report.sarif",
-    }

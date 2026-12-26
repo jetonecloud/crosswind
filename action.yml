@@ -63,6 +63,14 @@ inputs:
     required: false
     default: ""
 
+  workspaces:
+    description: >
+      Terraform workspaces to scan in every stack: `all`, or a comma-separated
+      list of names. Empty scans the default one, because a fresh checkout has
+      none selected, unless TF_WORKSPACE is set.
+    required: false
+    default: ""
+
   exclude:
     description: Newline-separated list of directories or globs to skip.
     required: false
@@ -228,6 +236,7 @@ runs:
         CROSSWIND_REGION: ${{ inputs.aws-region }}
         CROSSWIND_VAR_FILES: ${{ inputs.var-file }}
         CROSSWIND_EXCLUDES: ${{ inputs.exclude }}
+        CROSSWIND_WORKSPACES: ${{ inputs.workspaces }}
         CROSSWIND_CODE_SCANNING: ${{ inputs.code-scanning }}
       run: |
         # `set +e`, spelled out: GitHub starts this shell with `-e`, and the
@@ -274,6 +283,16 @@ runs:
           line="$(echo "$line" | xargs 2>/dev/null || true)"
           [ -n "$line" ] && args+=(--exclude "$line")
         done <<< "$CROSSWIND_EXCLUDES"
+
+        if [ "$CROSSWIND_WORKSPACES" = "all" ]; then
+          args+=(--all-workspaces)
+        else
+          IFS=',' read -ra workspaces <<< "$CROSSWIND_WORKSPACES"
+          for name in "${workspaces[@]}"; do
+            name="$(echo "$name" | tr -d '[:space:]')"
+            [ -n "$name" ] && args+=(--workspace "$name")
+          done
+        fi
 
         crosswind "${args[@]}"
         code=$?

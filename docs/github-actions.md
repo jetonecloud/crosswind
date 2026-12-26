@@ -91,6 +91,7 @@ every stack fail to parse.
 | `binary` | — | `terraform` or `tofu`. Match your setup step. |
 | `config` | — | Path to a `.crosswind.yml`. |
 | `var-file` | — | Newline-separated paths. |
+| `workspaces` | — | `all`, or comma-separated names. A checkout has none selected, so set this if your environments are [Terraform workspaces](workspaces.md). |
 | `exclude` | — | Newline-separated directories or globs. |
 | `concurrency` | `4` | Stacks at once. |
 | `formats` | `markdown,html,json` | Comma-separated. |
