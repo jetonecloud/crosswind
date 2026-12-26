@@ -71,6 +71,18 @@ been open, what was fixed, and what came back. It also remembers who made a
 change after CloudTrail has forgotten. `--format html` adds a trend chart. See
 [`docs/history.md`](docs/history.md).
 
+## Drift that should stay
+
+```sh
+crosswind adopt friday.json --path . > adopt.patch
+git apply adopt.patch
+```
+
+Writes the new values into your `.tf` files, for findings where the advice is
+to update the code. It only replaces a literal that matches what the state
+had, and lists the rest with the reason. See
+[`docs/adopting.md`](docs/adopting.md).
+
 ## Known drift
 
 Some drift is known and staying for now. Accept it with a reason and an end

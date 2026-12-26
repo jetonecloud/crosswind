@@ -6,6 +6,11 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- **`crosswind adopt` writes drift into the code.** The report has always said "update code" and left the finding of every value to you. Give it a JSON report and it prints a patch for `git apply`. It changes no file. See [`docs/adopting.md`](docs/adopting.md).
+  - **An edit is only made where the code has the literal that the state had.** Expressions, `count` and `for_each`, code shared by workspaces or modules, and nested blocks that cannot be told apart are listed with the file, the line and the reason instead.
+  - Lists, maps and nested blocks are edited in place, with their layout and comments kept. An input of a local module is changed in the `module` block that sets it.
+  - Findings whose advice is something else are left out unless you name them.
+  - `--format markdown` is a pull request description: what changed, who changed it, and a checklist of what is left. `adopt: true` in the GitHub Action writes both.
 - **Terraform workspaces.** `--workspace NAME` (repeatable) and `--all-workspaces` scan several workspaces of a stack in one run, after one `init`. `workspaces` in `.crosswind.yml` and in the GitHub Action does the same. See [`docs/workspaces.md`](docs/workspaces.md).
   - Each workspace is a stack of its own in every report, so `compare`, `history` and acceptances keep `infra/app@dev` and `infra/app@prod` apart.
   - **A run says which workspaces it did not look at,** unless they were left out on purpose. A CI checkout has none selected, so it scans `default`, and a clean `default` says nothing about `prod`. `crosswind doctor` says so too.

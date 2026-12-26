@@ -34,6 +34,8 @@ Read this before running it against infrastructure you care about.
   the environment, and a name is used only once `workspace list` has it. The
   one exception, for remote backends that cannot run `init` without a name, is
   in [`docs/workspaces.md`](docs/workspaces.md#names-that-do-not-exist).
+- **`crosswind adopt` prints a patch and does not apply it.** It opens
+  configuration for reading, under `--path` only, and runs no Terraform.
 - **Your working tree is not written to.** Verified by experiment, not
   assumed: `TF_DATA_DIR` relocates `.terraform/` into a private temp
   directory, `init -lockfile=readonly` leaves `.terraform.lock.hcl`

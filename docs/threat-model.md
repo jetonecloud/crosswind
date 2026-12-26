@@ -140,6 +140,11 @@ Treat a report like any internal document.
 them says more than one does: what is left open, and for how long. Keep them
 where you would keep the state's access logs, not in the repository.
 
+A patch from `crosswind adopt` is different. It is made of your own code,
+with the lines around each change, and those are not redacted. Values the
+report withheld are never written into it, but a secret already in the `.tf`
+file next to a change is. Treat a patch like the code it came from.
+
 ### A malicious CloudTrail event
 
 CloudTrail content is attacker-influenced if an attacker can cause API calls

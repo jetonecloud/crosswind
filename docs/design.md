@@ -38,6 +38,11 @@ crosswind scan
       +-- render                            core/report/
 ```
 
+`crosswind adopt` starts from the JSON of a finished scan and the `.tf`
+files. It runs no Terraform: `core/hcl.py` reads where each literal is, and
+`core/adopt.py` replaces one only if it is the value the state had. Anything
+it cannot evaluate counts as unknown, never as a match.
+
 One pass, no daemon, no state of its own. A scan reads, decides, prints, and
 exits.
 
