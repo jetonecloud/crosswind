@@ -16,6 +16,7 @@ from click.testing import Result
 from typer.testing import CliRunner
 
 from crosswind import __version__
+from crosswind import cli as cli_module
 from crosswind.cli import app
 from crosswind.core import scan as scan_module
 from crosswind.core.findings import StackStatus
@@ -435,7 +436,8 @@ def test_doctor_reports_the_binary_and_the_stacks(
             {
                 "init": lambda self, stack: Completed(
                     args=("init",), returncode=0, stdout="", stderr=""
-                )
+                ),
+                "workspaces": lambda self, stack: Listing(("default",), "default"),
             },
         )(),
     )
@@ -466,7 +468,8 @@ def test_doctor_without_credentials_says_drift_still_works(
             {
                 "init": lambda self, stack: Completed(
                     args=("init",), returncode=0, stdout="", stderr=""
-                )
+                ),
+                "workspaces": lambda self, stack: Listing(("default",), "default"),
             },
         )(),
     )
@@ -519,6 +522,21 @@ def test_doctor_warns_when_there_are_no_stacks(
 
 def test_stack_statuses_are_the_three_documented_ones() -> None:
     assert {status.value for status in StackStatus} == {"clean", "drifted", "failed"}
+
+
+@pytest.mark.parametrize(
+    ("listing", "chosen", "ok", "words"),
+    [
+        (Listing(("default",), "default"), None, True, "[ok]   workspace: default"),
+        (Listing(("default", "prod"), "default"), None, True, "checks `default` and not"),
+        (Listing(("default",), "default"), ("typo", "TF_WORKSPACE"), False, "[FAIL] workspace"),
+    ],
+)
+def test_doctor_says_which_workspace_a_scan_checks(
+    capsys: pytest.CaptureFixture[str], listing: Listing, chosen: Any, ok: bool, words: str
+) -> None:
+    assert cli_module._check_workspaces(listing, chosen) is ok
+    assert words in capsys.readouterr().out
 
 
 # --- compare --------------------------------------------------------------

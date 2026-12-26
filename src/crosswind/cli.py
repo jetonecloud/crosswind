@@ -36,6 +36,7 @@ from crosswind.core import discover as discover_module
 from crosswind.core import history as history_module
 from crosswind.core import ignore as ignore_module
 from crosswind.core import session as session_module
+from crosswind.core import tfworkspace
 from crosswind.core.attribution.lookup import CloudTrailLookup, NullLookup
 from crosswind.core.attribution.mapping import load_mapping
 from crosswind.core.config import ConfigError
@@ -243,10 +244,14 @@ def _check_state(found: Binary, stack: discover_module.Stack) -> bool:
     """
     try:
         with workspace(prefix="crosswind-doctor-") as space:
-            result = Runner(found, space).init(stack.path)
-        if result.ok:
-            click.echo(f"  [ok]   state: readable in {stack.path}")
-            return True
+            runner = Runner(found, space)
+            chosen = tfworkspace.selected(stack.path)
+            result = runner.init(stack.path)
+            if not result.ok and chosen and tfworkspace.needs_selection(result.stderr):
+                result = runner.init(stack.path, tf_workspace=chosen[0])
+            if result.ok:
+                click.echo(f"  [ok]   state: readable in {stack.path}")
+                return _check_workspaces(runner.workspaces(stack.path), chosen)
         detail = (result.stderr or result.stdout or "").strip().splitlines()
         click.echo(f"  [FAIL] state: init failed in {stack.path}")
         for line in detail[:5]:
@@ -260,6 +265,22 @@ def _check_state(found: Binary, stack: discover_module.Stack) -> bool:
     except TerraformError as exc:
         click.echo(f"  [FAIL] state: {exc}")
         return False
+
+
+def _check_workspaces(listing: tfworkspace.Listing, chosen: tuple[str, str] | None) -> bool:
+    """Say which Terraform workspace a scan would look at, and which not."""
+    targets = tfworkspace.choose(listing, tfworkspace.Choice(), chosen)
+    target = targets.items[0]
+    if target.error is not None:
+        click.echo(f"  [FAIL] workspace: {target.error.splitlines()[0]}")
+        return False
+    if targets.unchecked:
+        click.echo(f"  [warn] workspace: a scan checks `{target.name}` and not:")
+        click.echo(f"           {', '.join(targets.unchecked)}")
+        click.echo("           Use `scan --all-workspaces`, or `--workspace NAME`.")
+    else:
+        click.echo(f"  [ok]   workspace: {target.name}")
+    return True
 
 
 @app.command()
@@ -277,8 +298,23 @@ def scan(
     region: Annotated[str | None, typer.Option("--region", help="AWS region.")] = None,
     var_file: Annotated[
         list[Path] | None,
-        typer.Option("--var-file", help="Passed to Terraform as -var-file. Repeatable."),
+        typer.Option(
+            "--var-file",
+            help="Passed to Terraform as -var-file. {workspace} is filled in. Repeatable.",
+        ),
     ] = None,
+    workspaces: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--workspace",
+            "-w",
+            help="Terraform workspace to scan, instead of the selected one. Repeatable.",
+        ),
+    ] = None,
+    all_workspaces: Annotated[
+        bool,
+        typer.Option("--all-workspaces", help="Scan every workspace each stack has."),
+    ] = False,
     exclude: Annotated[
         list[str] | None,
         typer.Option("--exclude", help="Directory or glob to skip. Repeatable."),
@@ -358,6 +394,8 @@ def scan(
             no_acceptances=no_acceptances,
             exclude=exclude or (),
             var_files=var_file or (),
+            workspaces=workspaces or (),
+            all_workspaces=all_workspaces,
             region=region,
             binary=binary,
         )
