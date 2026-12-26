@@ -629,8 +629,11 @@ def test_an_adopted_patch_leaves_terraform_nothing_to_do(tmp_path: Path) -> None
     applied = _run(["apply", "-auto-approve", "-no-color"], stack)
     assert applied.returncode == 0, applied.stderr
     main.write_text(ADOPT_TF)
-    plan_args = ["plan", "-detailed-exitcode", "-no-color"]
-    assert _run(plan_args, stack).returncode == 2
+    # Read from the text, not from `-detailed-exitcode`: the wrapper that
+    # `setup-opentofu` installs in CI turns its 2 into a 0.
+    before = _run(["plan", "-no-color"], stack)
+    assert before.returncode == 0, before.stderr
+    assert "2 to change" in before.stdout
 
     def drifted(address: str, *rows: tuple[str, object, object]) -> dict[str, object]:
         changes = [{"path": path, "before": old, "after": new} for path, old, new in rows]
@@ -668,5 +671,6 @@ def test_an_adopted_patch_leaves_terraform_nothing_to_do(tmp_path: Path) -> None
         )
         assert done.returncode == 0, done.stderr
 
-    after = _run(plan_args, stack)
-    assert after.returncode == 0, after.stdout + after.stderr
+    after = _run(["plan", "-no-color"], stack)
+    assert after.returncode == 0, after.stderr
+    assert "No changes." in after.stdout, after.stdout
