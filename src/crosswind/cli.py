@@ -1,4 +1,5 @@
-"""The command line: `demo`, `scan`, `compare`, `history`, `accept`, `doctor`, `version`.
+"""The command line: `demo`, `scan`, `compare`, `history`, `accept`, `adopt`,
+`doctor`, `version`.
 
 This module owns all the I/O. Everything under `core/` returns values; the
 CLI is the only place that prints, writes a file, or chooses an exit code.
@@ -30,6 +31,7 @@ import typer
 
 from crosswind import __version__
 from crosswind.core import accept as accept_module
+from crosswind.core import adopt as adopt_module
 from crosswind.core import compare as compare_module
 from crosswind.core import config as config_module
 from crosswind.core import discover as discover_module
@@ -42,6 +44,7 @@ from crosswind.core.attribution.mapping import load_mapping
 from crosswind.core.config import ConfigError
 from crosswind.core.findings import Severity
 from crosswind.core.report import EXTENSIONS, FORMATS, render
+from crosswind.core.report.adopt import render_adopt_patch, render_adopt_words
 from crosswind.core.report.compare import COMPARE_FORMATS, COMPARE_RENDERERS
 from crosswind.core.report.history import HISTORY_FORMATS, HISTORY_RENDERERS
 from crosswind.core.scan import EXIT_ERROR, Report, ScanRequest
@@ -714,6 +717,52 @@ def accept(
     if unpinned:
         _err("Unpinned: any later drift on the same resource is accepted too.")
     raise typer.Exit(0)
+
+
+@app.command()
+def adopt(
+    report: Annotated[
+        Path,
+        typer.Argument(
+            metavar="REPORT.json",
+            help="A `scan --format json` report.",
+            show_default=False,
+        ),
+    ],
+    findings: Annotated[
+        list[str] | None,
+        typer.Argument(
+            metavar="[FINDING]...",
+            help="Finding id (stack::address) or address. "
+            "Default: every finding whose advice is to update the code.",
+            show_default=False,
+        ),
+    ] = None,
+    path: Annotated[
+        Path,
+        typer.Option("--path", "-p", help="The directory that was scanned to make the report."),
+    ] = Path(),
+) -> None:
+    """Print a patch that writes drift into the code. Changes no file.
+
+    For drift that should stay. Each value is only replaced where the code has
+    the literal that the state had; the rest is listed on stderr, with the
+    reason. Exit 0 if nothing is left to do by hand, 1 if something is, 2 if
+    the report could not be read.
+    """
+    if not path.is_dir():
+        _err(f"crosswind: {path} is not a directory.")
+        raise typer.Exit(EXIT_ERROR)
+    try:
+        loaded = compare_module.load_report(report)
+        plan = adopt_module.adopt(loaded.data, path, findings or ())
+    except (compare_module.CompareError, accept_module.AcceptError) as exc:
+        _err(f"crosswind: {exc}")
+        raise typer.Exit(EXIT_ERROR) from exc
+
+    click.echo(render_adopt_patch(plan), nl=False)
+    _err(render_adopt_words(plan).rstrip())
+    raise typer.Exit(plan.exit_code)
 
 
 def _validate_formats(requested: Sequence[str], available: Sequence[str] = FORMATS) -> list[str]:
