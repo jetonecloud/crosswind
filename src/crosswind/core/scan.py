@@ -239,6 +239,9 @@ class _StackScan:
 
     result: StackResult
     resources: tuple[DriftedResource, ...] = ()
+    #: Workspaces left out without anybody having chosen to, as a line for
+    #: the report's notes. Set on a stack's first result only.
+    left_out: str | None = None
 
 
 def scan(request: ScanRequest) -> Report:
@@ -276,11 +279,28 @@ def scan(request: ScanRequest) -> Report:
         binary=request.binary.label,
         account=request.account,
         identity=request.identity,
-        notes=request.notes + acceptance_notes,
+        notes=request.notes + _workspace_notes(scans) + acceptance_notes,
         attribution_note=attribution_note,
         config_source=request.config.source,
         unused_acceptances=unused,
         source_root=repository_prefix(request.root),
+    )
+
+
+def _workspace_notes(scans: Sequence[_StackScan]) -> tuple[str, ...]:
+    """Say which workspaces nobody looked at.
+
+    "All clean" is a claim about the workspaces that were scanned. In CI a
+    fresh checkout has none selected, so that is `default`, which is often
+    empty when the real environments have workspaces of their own.
+    """
+    left_out = [scanned.left_out for scanned in scans if scanned.left_out]
+    if not left_out:
+        return ()
+    more = f"; and {len(left_out) - 5} more stacks" if len(left_out) > 5 else ""
+    return (
+        f"Some stacks have Terraform workspaces that were not checked: "
+        f"{'; '.join(left_out[:5])}{more}. Use --all-workspaces, or name the ones that matter.",
     )
 
 
@@ -342,7 +362,7 @@ def _scan_stack(stack: Stack, request: ScanRequest) -> list[_StackScan]:
     """
     label = stack_label(stack.path, request.root)
     started = time.monotonic()
-    choice = tfworkspace.Choice()
+    choice = request.config.workspaces
     chosen = tfworkspace.selected(stack.path)
 
     def not_started(error: str) -> list[_StackScan]:
@@ -365,10 +385,17 @@ def _scan_stack(stack: Stack, request: ScanRequest) -> list[_StackScan]:
 
             listing = runner.workspaces(stack.path)
             targets = tfworkspace.choose(listing, choice, chosen)
-            return [
+            found = [
                 _scan_target(stack, target, listing, runner, space, request)
                 for target in targets.items
             ]
+            for index, scanned in enumerate(found):
+                result = replace(scanned.result, unchecked_workspaces=targets.unchecked)
+                found[index] = replace(scanned, result=result)
+            if targets.implicit and targets.unchecked:
+                left_out = f"{label} ({', '.join(targets.unchecked)})"
+                found[0] = replace(found[0], left_out=left_out)
+            return found
     except Exception as exc:  # noqa: BLE001 - see `_describe_failure`
         return not_started(_describe_failure(exc))
 
@@ -396,7 +423,10 @@ def _scan_target(
         planned = runner.plan_refresh_only(
             stack.path,
             out=plan_path,
-            var_files=tuple(request.config.var_files),
+            var_files=tuple(
+                Path(str(item).replace("{workspace}", target.name))
+                for item in request.config.var_files
+            ),
             tf_workspace=None if target.name == listing.base else target.name,
         )
         if not planned.ok:

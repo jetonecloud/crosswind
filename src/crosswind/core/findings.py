@@ -507,6 +507,8 @@ class StackResult:
     #: The Terraform workspace that was scanned. `path` ends in `@name` when
     #: it is not the one the stack starts in.
     workspace: str | None = None
+    #: Other workspaces the same directory has that this run did not scan.
+    unchecked_workspaces: tuple[str, ...] = ()
 
     @property
     def ok(self) -> bool:
@@ -521,6 +523,7 @@ class StackResult:
             "ignored": self.ignored,
             "source_file": self.source_file,
             "workspace": self.workspace,
+            "unchecked_workspaces": list(self.unchecked_workspaces),
             "duration_seconds": (
                 round(self.duration_seconds, 2) if self.duration_seconds is not None else None
             ),

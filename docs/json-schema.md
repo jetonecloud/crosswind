@@ -120,6 +120,8 @@ One entry per stack, including the ones that failed.
   "binary": "terraform v1.15.8",
   "ignored": 0,
   "source_file": "infra/prod/network/main.tf",
+  "workspace": "default",
+  "unchecked_workspaces": [],
   "duration_seconds": 3.4,
   "findings": [ ]
 }
@@ -136,6 +138,13 @@ account IDs. `path` is relative to the scan root. `source_file` is the stack's
 main configuration file (`main.tf` if there is one), relative to the scan
 root, or `null` if it has none we could read. It is set for failed stacks too.
 Added in 1.2.
+
+`workspace` is the Terraform workspace that was scanned, or `null` in a report
+that no Terraform ran for. When it is not the one the stack starts in, `path`
+and every finding's `stack` end in `@` and its name: `infra/app@prod`.
+`unchecked_workspaces` names the others that directory has and this run did
+not scan. A `clean` stack says nothing about those. Both added in 1.3. See
+[`workspaces.md`](workspaces.md).
 
 A `failed` stack has an empty `findings` array. **Do not read that as "no
 problems here."** It means nothing was read.

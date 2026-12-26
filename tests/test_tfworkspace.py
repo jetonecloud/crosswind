@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from crosswind.core import scan as scan_module
-from crosswind.core.config import Config
+from crosswind.core.config import Config, ConfigError, load, merge_flags
 from crosswind.core.discover import Stack
 from crosswind.core.findings import StackStatus
 from crosswind.core.scan import EXIT_DRIFT, EXIT_ERROR, Report, ScanRequest, scan
@@ -152,6 +152,7 @@ class FakeTerraform:
         self.listing = listing
         self.planned: list[str | None] = []
         self.inits: list[str | None] = []
+        self.var_files: list[str] = []
 
     def init(self, stack: Path, *, tf_workspace: str | None = None) -> Completed:
         self.inits.append(tf_workspace)
@@ -164,6 +165,7 @@ class FakeTerraform:
         self, stack: Path, *, out: Path, var_files: Any = (), tf_workspace: str | None = None
     ) -> Completed:
         self.planned.append(tf_workspace)
+        self.var_files.extend(str(item) for item in var_files)
         out.write_text(tf_workspace or "default")
         return Completed(args=("plan",), returncode=0, stdout="", stderr="")
 
@@ -186,7 +188,9 @@ class FakeTerraform:
         return payload
 
 
-def run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake: FakeTerraform) -> Report:
+def run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake: FakeTerraform, **config: Any
+) -> Report:
     monkeypatch.setattr(scan_module, "Runner", lambda *args, **kwargs: fake)
     stack = tmp_path / "app"
     stack.mkdir(exist_ok=True)
@@ -196,7 +200,7 @@ def run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake: FakeTerraform) ->
             stacks=[Stack(path=stack, reason="test")],
             binary=Binary(path=Path("/x"), flavour="terraform", version="1.15.8"),
             rules=load_rules(),
-            config=Config(attribution=False),
+            config=Config(attribution=False, **config),
             root=tmp_path,
         )
     )
@@ -240,3 +244,114 @@ def test_a_workspace_that_does_not_exist_never_reaches_terraform(
     assert report.exit_code == EXIT_ERROR
     assert report.stacks[0].status is StackStatus.FAILED
     assert (fake.inits, fake.planned) == ([None], [])
+
+
+def test_every_workspace_is_scanned_after_one_init(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = FakeTerraform({"prod", "staging"})
+    report = run(tmp_path, monkeypatch, fake, workspaces=Choice(every=True))
+    assert [(item.path, item.status.value) for item in report.stacks] == [
+        ("app", "clean"),
+        ("app@prod", "drifted"),
+        ("app@staging", "drifted"),
+    ]
+    assert len(fake.inits) == 1
+    assert len({finding.id for finding in report.findings}) == 2
+
+
+def test_one_missing_workspace_does_not_stop_the_others(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    report = run(
+        tmp_path, monkeypatch, FakeTerraform({"prod"}), workspaces=Choice(("prod", "typo"))
+    )
+    assert [item.path for item in report.drifted_stacks] == ["app@prod"]
+    assert [item.path for item in report.failed_stacks] == ["app@typo"]
+    assert report.exit_code == EXIT_ERROR
+
+
+def test_a_failed_init_is_reported_for_each_workspace_asked_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """So a comparison sees those stacks as failed, not as never scanned."""
+    fake = FakeTerraform(set())
+    monkeypatch.setattr(
+        fake, "init", lambda *args, **kwargs: Completed(("init",), 1, "", "no backend")
+    )
+    report = run(tmp_path, monkeypatch, fake, workspaces=Choice(("default", "prod")))
+    assert [item.path for item in report.failed_stacks] == ["app", "app@prod"]
+
+
+def test_var_files_can_name_the_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = FakeTerraform(set())
+    run(
+        tmp_path,
+        monkeypatch,
+        fake,
+        workspaces=Choice(("default", "prod")),
+        var_files=(Path("env/{workspace}.tfvars"),),
+    )
+    assert fake.var_files == ["env/default.tfvars", "env/prod.tfvars"]
+
+
+def test_workspaces_left_out_by_accident_are_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A clean `default` says nothing about `prod`, and the report says that."""
+    report = run(tmp_path, monkeypatch, FakeTerraform(set()))
+    assert report.stacks[0].unchecked_workspaces == ("prod", "staging")
+    (note,) = report.notes
+    assert "app (prod, staging)" in note
+
+
+def test_workspaces_left_out_on_purpose_need_no_note(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    report = run(tmp_path, monkeypatch, FakeTerraform(set()), workspaces=Choice(("prod",)))
+    assert report.notes == ()
+    assert report.stacks[0].unchecked_workspaces == ("default", "staging")
+    monkeypatch.setenv("TF_WORKSPACE", "prod")
+    assert run(tmp_path, monkeypatch, FakeTerraform(set())).notes == ()
+
+
+def test_a_stack_with_one_workspace_gets_no_note(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = FakeTerraform(set(), Listing(names=("default",), current="default"))
+    assert run(tmp_path, monkeypatch, fake).notes == ()
+
+
+# --- configuration --------------------------------------------------------
+
+
+def config_file(tmp_path: Path, text: str) -> Path:
+    path = tmp_path / ".crosswind.yml"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("workspaces: all", Choice(every=True)),
+        ("workspaces: [prod, staging]", Choice(("prod", "staging"))),
+        ("workspaces: [all]", Choice(("all",))),
+    ],
+)
+def test_the_config_file_can_choose(tmp_path: Path, text: str, expected: Choice) -> None:
+    assert load(config_file(tmp_path, text)).workspaces == expected
+
+
+@pytest.mark.parametrize("value", ["prod", "[]", "[1]", "true", '[""]'])
+def test_a_config_value_that_is_not_a_choice_is_refused(tmp_path: Path, value: str) -> None:
+    with pytest.raises(ConfigError, match="workspaces"):
+        load(config_file(tmp_path, f"workspaces: {value}"))
+
+
+def test_flags_replace_the_config_file(tmp_path: Path) -> None:
+    path = config_file(tmp_path, "workspaces: all")
+    assert merge_flags(load(path)).workspaces == Choice(every=True)
+    assert merge_flags(load(path), workspaces=["prod"]).workspaces == Choice(("prod",))
+    with pytest.raises(ConfigError, match="not both"):
+        merge_flags(load(path), workspaces=["prod"], all_workspaces=True)

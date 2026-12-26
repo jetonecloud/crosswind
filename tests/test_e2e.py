@@ -36,6 +36,7 @@ from crosswind.core.scan import EXIT_CLEAN, EXIT_ERROR, ScanRequest
 from crosswind.core.scan import scan as run_scan
 from crosswind.core.severity import load_rules
 from crosswind.core.terraform import BinaryNotFound, find_binary
+from crosswind.core.tfworkspace import Choice
 
 pytestmark = pytest.mark.e2e
 
@@ -537,8 +538,11 @@ def test_the_selected_workspace_is_scanned_and_none_is_created(
         ("stack@prod", StackStatus.CLEAN)
     ]
 
-    monkeypatch.setenv("TF_WORKSPACE", "default")
-    assert [item.path for item in scan_stack(stack).drifted_stacks] == ["stack"]
+    everything = scan_stack(stack, workspaces=Choice(every=True))
+    assert [(item.path, item.status) for item in everything.stacks] == [
+        ("stack", StackStatus.DRIFTED),
+        ("stack@prod", StackStatus.CLEAN),
+    ]
 
     monkeypatch.setenv("TF_WORKSPACE", "typo")
     report = scan_stack(stack)

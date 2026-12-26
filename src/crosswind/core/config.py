@@ -23,6 +23,7 @@ from typing import Any
 import yaml
 
 from crosswind.core.findings import Severity
+from crosswind.core.tfworkspace import ALL, Choice
 
 CONFIG_FILENAME = ".crosswind.yml"
 
@@ -42,6 +43,7 @@ KNOWN_KEYS = frozenset(
         "attribution",
         "acceptances",
         "var_files",
+        "workspaces",
         "region",
         "binary",
         "cloudtrail_window_hours",
@@ -90,7 +92,11 @@ class Config:
     #: picture or to stop a repository's own file deciding what fails.
     acceptances: bool = True
     exclude: tuple[str, ...] = ()
+    #: `{workspace}` in a path is replaced by the workspace being scanned.
     var_files: tuple[Path, ...] = ()
+    #: Terraform workspaces to scan in every stack. Empty means the one each
+    #: stack has selected.
+    workspaces: Choice = Choice()
     region: str | None = None
     binary: str | None = None
     cloudtrail_window_hours: int = 24 * 14
@@ -182,6 +188,9 @@ def load(path: Path | None) -> Config:
             Path(str(item)).expanduser() for item in _as_list(raw["var_files"])
         )
 
+    if "workspaces" in raw:
+        config.workspaces = _workspaces(raw["workspaces"], path)
+
     if "region" in raw:
         config.region = str(raw["region"])
 
@@ -222,6 +231,8 @@ def merge_flags(
     no_acceptances: bool = False,
     exclude: Sequence[str] = (),
     var_files: Sequence[Path] = (),
+    workspaces: Sequence[str] = (),
+    all_workspaces: bool = False,
     region: str | None = None,
     binary: str | None = None,
 ) -> Config:
@@ -247,11 +258,25 @@ def merge_flags(
         config.exclude = tuple(config.exclude) + tuple(exclude)
     if var_files:
         config.var_files = tuple(var_files)
+    if workspaces and all_workspaces:
+        raise ConfigError("give --workspace or --all-workspaces, not both.")
+    if workspaces or all_workspaces:
+        config.workspaces = Choice(names=tuple(workspaces), every=all_workspaces)
     if region is not None:
         config.region = region
     if binary is not None:
         config.binary = binary
     return config
+
+
+def _workspaces(value: Any, path: Path) -> Choice:
+    """`all`, or a list of names."""
+    if value == ALL:
+        return Choice(every=True)
+    names = value if isinstance(value, list) else None
+    if not names or not all(isinstance(name, str) and name.strip() for name in names):
+        raise ConfigError(f"{path}: `workspaces` should be `{ALL}` or a list of workspace names.")
+    return Choice(names=tuple(name.strip() for name in names))
 
 
 def _as_list(value: Any) -> list[Any]:
