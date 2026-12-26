@@ -21,7 +21,7 @@ situation from a report with findings in it, and the more urgent one.
 from __future__ import annotations
 
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
@@ -44,7 +44,13 @@ from crosswind.core.attribution.mapping import load_mapping
 from crosswind.core.config import ConfigError
 from crosswind.core.findings import Severity
 from crosswind.core.report import EXTENSIONS, FORMATS, render
-from crosswind.core.report.adopt import render_adopt_patch, render_adopt_words
+from crosswind.core.report.adopt import (
+    ADOPT_EXTENSIONS,
+    ADOPT_FORMATS,
+    ADOPT_RENDERERS,
+    ADOPT_STEM,
+    render_adopt_words,
+)
 from crosswind.core.report.compare import COMPARE_FORMATS, COMPARE_RENDERERS
 from crosswind.core.report.history import HISTORY_FORMATS, HISTORY_RENDERERS
 from crosswind.core.scan import EXIT_ERROR, Report, ScanRequest
@@ -742,14 +748,27 @@ def adopt(
         Path,
         typer.Option("--path", "-p", help="The directory that was scanned to make the report."),
     ] = Path(),
+    formats: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--format",
+            "-f",
+            help=f"Output format, repeatable. One of: {', '.join(ADOPT_FORMATS)}.",
+        ),
+    ] = None,
+    output_dir: Annotated[
+        Path | None,
+        typer.Option("--output-dir", "-o", help="Where to write the formats as files."),
+    ] = None,
 ) -> None:
-    """Print a patch that writes drift into the code. Changes no file.
+    """Print a patch that writes drift into the code. Changes no code itself.
 
     For drift that should stay. Each value is only replaced where the code has
     the literal that the state had; the rest is listed on stderr, with the
     reason. Exit 0 if nothing is left to do by hand, 1 if something is, 2 if
     the report could not be read.
     """
+    chosen = _validate_formats(formats or ["patch"], available=ADOPT_FORMATS)
     if not path.is_dir():
         _err(f"crosswind: {path} is not a directory.")
         raise typer.Exit(EXIT_ERROR)
@@ -760,7 +779,13 @@ def adopt(
         _err(f"crosswind: {exc}")
         raise typer.Exit(EXIT_ERROR) from exc
 
-    click.echo(render_adopt_patch(plan), nl=False)
+    _emit(
+        chosen,
+        output_dir,
+        lambda fmt: ADOPT_RENDERERS[fmt](plan),
+        stem=ADOPT_STEM,
+        extensions=ADOPT_EXTENSIONS,
+    )
     _err(render_adopt_words(plan).rstrip())
     raise typer.Exit(plan.exit_code)
 
@@ -790,6 +815,7 @@ def _emit(
     render_one: Callable[[str], str],
     *,
     stem: str,
+    extensions: Mapping[str, str] = EXTENSIONS,
 ) -> None:
     """Print the terminal report and write the file formats.
 
@@ -819,9 +845,9 @@ def _emit(
         raise typer.Exit(EXIT_ERROR) from exc
 
     for fmt in to_file:
-        destination = target / f"{stem}{EXTENSIONS[fmt]}"
+        destination = target / f"{stem}{extensions[fmt]}"
         try:
-            destination.write_text(render_one(fmt), encoding="utf-8")
+            destination.write_text(render_one(fmt), encoding="utf-8", newline="")
         except OSError as exc:
             _err(f"crosswind: could not write {destination}: {exc}")
             raise typer.Exit(EXIT_ERROR) from exc

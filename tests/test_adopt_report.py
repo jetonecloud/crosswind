@@ -99,3 +99,27 @@ def test_a_request_that_makes_no_sense_exits_2(tmp_path: Path, args: list[str]) 
     result = runner.invoke(app, ["adopt", *(arg.format(report=path) for arg in args)])
     assert (result.exit_code, result.stdout) == (2, "")
     assert result.stderr.startswith("crosswind: ")
+
+
+def test_markdown_for_a_pull_request(tmp_path: Path) -> None:
+    write(tmp_path, "app/main.tf", 'resource "t" "a" {\n  n = "a|b"\n  m = var.m\n}\n')
+    who = {"actor": "dmitri", "event": {"event_time": "2026-11-02T19:29:00+00:00"}}
+    item = finding("t.a", ("n", "a|b", "`c`"), ("m", 1, 2), attribution=who)
+    args = ["adopt", str(saved(tmp_path, item)), "-p", str(tmp_path), "-f", "markdown"]
+    result = runner.invoke(app, args)
+    assert result.exit_code == 1
+    assert "| `app::t.a` | `n` | `a\\|b` | `'c'` | dmitri, 2026-11-02 |" in result.stdout
+    assert (
+        "- [ ] `app::t.a` `m`: `1` to `2`. "
+        "It is set by an expression: `var.m` (`app/main.tf:3`)" in result.stdout
+    )
+
+
+def test_both_formats_as_files(tmp_path: Path) -> None:
+    write(tmp_path, "app/main.tf", 'resource "t" "a" {\r\n  n = 1\r\n}\r\n')
+    out = tmp_path / "out"
+    args = ["adopt", str(saved(tmp_path, finding("t.a", ("n", 1, 2)))), "-p", str(tmp_path)]
+    result = runner.invoke(app, [*args, "-f", "patch", "-f", "markdown", "-o", str(out)])
+    assert (result.exit_code, result.stdout) == (0, "")
+    assert b"+  n = 2\r\n" in (out / "crosswind-adopt.patch").read_bytes()
+    assert "`app::t.a`" in (out / "crosswind-adopt.md").read_text(encoding="utf-8")
