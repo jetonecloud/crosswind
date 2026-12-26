@@ -73,6 +73,22 @@ class _Directory:
 
 
 @dataclass(frozen=True)
+class Trace:
+    """The code behind an address, one step per module on the way to it.
+
+    `directories` starts with the stack's own and has one more for each local
+    module; `calls[i]` is the `module` block in `directories[i]` that leads to
+    `directories[i + 1]`. `declaration` is `None` when the way there leaves
+    the code we can read.
+    """
+
+    address: Address
+    directories: tuple[Path, ...]
+    calls: tuple[Declaration, ...]
+    declaration: Declaration | None
+
+
+@dataclass(frozen=True)
 class Address:
     """A resource address, split into the parts that name code.
 
@@ -173,6 +189,31 @@ class Locator:
         if directory.main_file is None:
             return None
         return self._location(directory.main_file, 1, "stack")
+
+    def trace(self, stack: Path, address: str) -> Trace | None:
+        """Every block between the stack and `address`, for changing the code.
+
+        `locate` settles for the nearest useful line. This does not: a block
+        that was not found is `None`, and an address we cannot split is too.
+        """
+        parsed = parse_address(address)
+        if parsed is None:
+            return None
+        directories = [stack.resolve()]
+        calls: list[Declaration] = []
+        for module in parsed.modules[:MAX_MODULE_DEPTH]:
+            call = self._directory(directories[-1]).modules.get(module)
+            target = self._module_dir(directories[-1], call.source) if call else None
+            if call is not None:
+                calls.append(call)
+            if target is None:
+                return Trace(parsed, tuple(directories), tuple(calls), None)
+            directories.append(target)
+        if len(calls) < len(parsed.modules):
+            return Trace(parsed, tuple(directories), tuple(calls), None)
+        key = (parsed.mode, parsed.resource_type, parsed.name)
+        found = self._directory(directories[-1]).resources.get(key)
+        return Trace(parsed, tuple(directories), tuple(calls), found)
 
     def _locate(self, stack: Path, address: str) -> SourceLocation | None:
         parsed = parse_address(address)
