@@ -55,8 +55,13 @@ exclude:
   - "infra/legacy/*"
 
 # Passed to Terraform as -var-file.
+# {workspace} in a path is replaced by the workspace being scanned.
 var_files:
   - shared.tfvars
+
+# Terraform workspaces to scan in every stack: `all`, or a list of names.
+# Default: the one each stack has selected. See docs/workspaces.md.
+workspaces: [dev, prod]
 
 # AWS region for CloudTrail lookups. Global services still go to us-east-1.
 region: eu-west-1

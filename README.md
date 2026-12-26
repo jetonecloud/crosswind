@@ -23,7 +23,9 @@ crosswind doctor --path infra/prod    # is everything in place?
 crosswind scan   --path infra/prod
 ```
 
-Point `--path` at one stack or at a whole tree. The "who" comes from
+Point `--path` at one stack or at a whole tree. If your
+environments are Terraform workspaces, add `--all-workspaces` or
+`--workspace prod` ([`docs/workspaces.md`](docs/workspaces.md)). The "who" comes from
 CloudTrail and needs AWS credentials. Without them the drift report still
 works and shows `unknown`.
 

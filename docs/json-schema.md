@@ -4,7 +4,7 @@
 contract for anything programmatic — a dashboard, a diff between runs, a
 Slack bot somebody writes.
 
-Current version: **`1.2`**.
+Current version: **`1.3`**.
 
 ## Compatibility
 
@@ -34,7 +34,7 @@ if major != 1:
 
 ```json
 {
-  "schema_version": "1.2",
+  "schema_version": "1.3",
   "tool": "crosswind",
   "generated_at": "2026-11-03T14:30:00+00:00",
   "started_at": "2026-11-03T14:29:48+00:00",

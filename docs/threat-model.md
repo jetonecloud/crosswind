@@ -197,7 +197,8 @@ scanned, and is reported as "could not check" with the fix named.
 
 ## Why the Terraform wrapper is shaped the way it is
 
-An **allowlist** of five subcommands, not a denylist of dangerous ones. A
+An **allowlist** of five subcommands, and exactly `workspace list`, not a
+denylist of dangerous ones. A
 denylist is a bet that you enumerated every current and future dangerous
 subcommand. An allowlist means a subcommand added by a future Terraform
 release is refused by default, and the worst case is a feature we have to

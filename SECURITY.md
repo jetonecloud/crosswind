@@ -13,7 +13,9 @@ Read this before running it against infrastructure you care about.
   [`core/terraform.py`](src/crosswind/core/terraform.py) with an allowlist of
   five subcommands: `version`, `init`, `providers`, `plan`, `show`. It is an
   allowlist, not a denylist, so a subcommand added by a future Terraform
-  release is refused by default. `apply`, `destroy`, `import`, `state`,
+  release is refused by default. One more command is allowed in one exact
+  form, `workspace list`, to see which Terraform workspaces exist; every other
+  form of `workspace` is refused. `apply`, `destroy`, `import`, `state`,
   `taint` and `force-unlock` raise before a process is created.
 - **There is only one code path that can start a process.**
   [`tests/test_safety.py`](tests/test_safety.py) asserts that `subprocess` is
@@ -27,6 +29,11 @@ Read this before running it against infrastructure you care about.
   can never leave a stale one. Flags that would turn a read into a write
   (`-auto-approve`, `-destroy`, `-migrate-state`, `-target`, `-replace`) are
   refused on every subcommand.
+- **A Terraform workspace is not created by accident.** Terraform creates one
+  that does not exist, even on `init`. `TF_WORKSPACE` is not passed on from
+  the environment, and a name is used only once `workspace list` has it. The
+  one exception, for remote backends that cannot run `init` without a name, is
+  in [`docs/workspaces.md`](docs/workspaces.md#names-that-do-not-exist).
 - **Your working tree is not written to.** Verified by experiment, not
   assumed: `TF_DATA_DIR` relocates `.terraform/` into a private temp
   directory, `init -lockfile=readonly` leaves `.terraform.lock.hcl`

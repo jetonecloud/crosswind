@@ -25,6 +25,7 @@ crosswind scan
       +-- for each stack (threads)   core/scan.py
       |      |
       |      +-- terraform init -lockfile=readonly   core/terraform.py
+      |      +-- terraform workspace list            core/tfworkspace.py
       |      +-- terraform plan -refresh-only -out=<private tmp>
       |      +-- terraform show -json <plan>
       |      +-- parse resource_drift                core/plan.py
@@ -120,7 +121,12 @@ anything else raises `ForbiddenSubcommand` before a process is spawned. There
 is no second code path that builds an argv — a test asserts that the only
 `subprocess` call in the package is the one inside the wrapper. `plan` is
 additionally checked to carry `-refresh-only`, and the argv is scanned for
-apply-ish flags (`-auto-approve`, `-destroy`).
+apply-ish flags (`-auto-approve`, `-destroy`). One subcommand that writes has
+one read-only form that is allowed: exactly `workspace list -no-color`.
+
+Terraform creates a workspace it is given and does not know, even on `init`.
+So `TF_WORKSPACE` is taken out of the environment, and a name is only passed
+once `workspace list` has it. See [`docs/workspaces.md`](workspaces.md).
 
 **2. Flags that make writing impossible.** `-refresh-only` (a plan that
 proposes state changes rather than resource changes), `-lock=false` (never
