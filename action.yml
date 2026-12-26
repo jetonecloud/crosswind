@@ -130,6 +130,14 @@ inputs:
     required: false
     default: "crosswind"
 
+  adopt:
+    description: >
+      Also write a patch that puts intended drift into the code, next to the
+      reports, and list what it covers in the job summary. Adds json to the
+      formats. Nothing is applied, committed or pushed.
+    required: false
+    default: "false"
+
   crosswind-version:
     description: >
       Release tag to install, without the leading "v" — e.g. "0.1.0". Leave
@@ -168,6 +176,10 @@ outputs:
   report-sarif:
     description: Path to the SARIF report, if sarif was among the formats or code-scanning was on.
     value: ${{ steps.scan.outputs.report-sarif }}
+
+  adopt-patch:
+    description: Path to the patch, if adopt was on and there was something to patch.
+    value: ${{ steps.adopt.outputs.adopt-patch }}
 
 runs:
   using: composite
@@ -238,6 +250,7 @@ runs:
         CROSSWIND_EXCLUDES: ${{ inputs.exclude }}
         CROSSWIND_WORKSPACES: ${{ inputs.workspaces }}
         CROSSWIND_CODE_SCANNING: ${{ inputs.code-scanning }}
+        CROSSWIND_ADOPT: ${{ inputs.adopt }}
       run: |
         # `set +e`, spelled out: GitHub starts this shell with `-e`, and the
         # whole point is to capture a non-zero exit code and decide what it
@@ -253,14 +266,20 @@ runs:
 
         IFS=',' read -ra formats <<< "$CROSSWIND_FORMATS"
         have_sarif=false
+        have_json=false
         for fmt in "${formats[@]}"; do
           fmt="$(echo "$fmt" | tr -d '[:space:]')"
           [ "$fmt" = "sarif" ] && have_sarif=true
+          [ "$fmt" = "json" ] && have_json=true
           [ -n "$fmt" ] && args+=(--format "$fmt")
         done
         # Code scanning needs the SARIF file whatever `formats` says.
         if [ "$CROSSWIND_CODE_SCANNING" = "true" ] && [ "$have_sarif" = "false" ]; then
           args+=(--format sarif)
+        fi
+        # And `adopt` reads the JSON report.
+        if [ "$CROSSWIND_ADOPT" = "true" ] && [ "$have_json" = "false" ]; then
+          args+=(--format json)
         fi
 
         [ -n "$CROSSWIND_BINARY" ] && args+=(--binary "$CROSSWIND_BINARY")
@@ -340,6 +359,37 @@ runs:
             echo "to get one here, or check the step above for an error."
           } >> "$GITHUB_STEP_SUMMARY"
         fi
+
+    # After the summary, so what to do about the drift follows the drift.
+    # Exit 1 means some of it is left to do by hand, which is not a failure.
+    - name: Write the patch for intended drift
+      id: adopt
+      if: inputs.adopt == 'true' && steps.scan.outputs.report-json != ''
+      shell: bash
+      env:
+        CROSSWIND_PATH: ${{ inputs.path }}
+        CROSSWIND_OUTPUT_DIR: ${{ inputs.output-dir }}
+        CROSSWIND_JSON: ${{ steps.scan.outputs.report-json }}
+        CROSSWIND_SUMMARY: ${{ inputs.job-summary }}
+      run: |
+        set +e -uo pipefail
+        crosswind adopt "$CROSSWIND_JSON" --path "$CROSSWIND_PATH" \
+          --format patch --format markdown --output-dir "$CROSSWIND_OUTPUT_DIR"
+        code=$?
+        if [ "$code" -gt 1 ]; then
+          echo "::warning title=Crosswind::The patch could not be written. See the step's log."
+          exit 0
+        fi
+
+        if [ "$CROSSWIND_SUMMARY" = "true" ]; then
+          { echo; cat "$CROSSWIND_OUTPUT_DIR/crosswind-adopt.md"; } >> "$GITHUB_STEP_SUMMARY"
+        fi
+        # `git apply` refuses an empty patch, so there is no output for one.
+        patch="$CROSSWIND_OUTPUT_DIR/crosswind-adopt.patch"
+        if [ -s "$patch" ]; then
+          echo "adopt-patch=$patch" >> "$GITHUB_OUTPUT"
+        fi
+        exit 0
 
     - name: Upload the reports
       if: inputs.upload-artifact == 'true'

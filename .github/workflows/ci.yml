@@ -260,6 +260,7 @@ jobs:
           min-severity: low
           fail-on-drift: false
           formats: markdown,json,sarif
+          adopt: true
           upload-artifact: false
           binary: tofu
 
@@ -273,6 +274,10 @@ jobs:
           test "$FINDINGS" -ge 1
           test "$FAILED" = 0
           test -n "$SARIF"
+          # The `local` provider only ever reports a file as gone, so there is
+          # nothing to patch. That it was looked at is what this checks.
+          grep -q 'is gone' crosswind-reports/crosswind-adopt.md \
+            || grep -q 'No findings to adopt' crosswind-reports/crosswind-adopt.md
           python - "$SARIF" <<'PY'
           import json, sys
           with open(sys.argv[1]) as handle:

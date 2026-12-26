@@ -102,6 +102,7 @@ every stack fail to parse.
 | `artifact-retention-days` | `14` | Short on purpose: a report names your resources. |
 | `code-scanning` | `false` | Upload the findings to GitHub code scanning as alerts on the declaring line. Adds `sarif` to the formats. Needs `security-events: write`. See [below](#as-code-scanning-alerts). |
 | `code-scanning-category` | `crosswind` | One per environment, or one upload closes another's alerts. |
+| `adopt` | `false` | Also write a patch that puts intended drift into the code. Adds `json` to the formats. See [below](#a-patch-for-intended-drift). |
 | `crosswind-version` | — | Release tag without the `v`, e.g. `0.1.0`. Empty installs the ref the action itself was referenced at. |
 | `python-version` | `3.12` | |
 
@@ -135,9 +136,23 @@ if you want them deliberately different:
 | `failed-stacks` | Stacks that could not be checked |
 | `report-json` | Path to the JSON report |
 | `report-sarif` | Path to the SARIF report, when one was written |
+| `adopt-patch` | Path to the patch, when `adopt` is on and it has something in it |
 
 These come from the JSON report's own `summary` block, not from parsing
 prose, so they always agree with the report.
+
+## A patch for intended drift
+
+With `adopt: true` the action runs [`crosswind adopt`](adopting.md) on its own
+report. `crosswind-adopt.patch` lands in the artifact with the reports, and
+the job summary lists what it changes and what is left to do by hand. Nothing
+is applied, committed or pushed.
+
+To use it, download the artifact, then from anywhere in the repository:
+
+```sh
+git apply crosswind-adopt.patch
+```
 
 ## `fail-on-drift`, and the one thing it doesn't control
 
