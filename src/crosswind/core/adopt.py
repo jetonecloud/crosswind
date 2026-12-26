@@ -18,6 +18,9 @@ What it relies on:
 - State paths index into lists (`ingress.0.from_port`), but most nested blocks
   are sets, whose order in state has nothing to do with the code. So a block
   is found by the values it had, never by its number.
+- A module's own code belongs to everybody who calls it, so it is not edited.
+  When it only passes on an input, the `module` block that sets that input is
+  the stack's, and the edit goes there.
 - Two spellings of one value are the same value: Terraform converts `"8080"`
   and `8080` to whatever the provider asked for.
 """
@@ -45,11 +48,18 @@ from crosswind.core.hcl import (
     Opaque,
     Scalar,
 )
-from crosswind.core.source import Declaration, Locator, Trace, repository_prefix
+from crosswind.core.source import (
+    CONFIG_SUFFIXES,
+    Declaration,
+    Locator,
+    Trace,
+    repository_prefix,
+)
 
 EXIT_DONE = 0
 EXIT_BY_HAND = 1
 
+_VARIABLE = re.compile(r"var\.([^\W\d][\w-]*)")
 _BARE_KEY = re.compile(r"[^\W\d][\w-]*")
 _NUMERIC = re.compile(r"-?\d+(\.\d+)?")
 
@@ -466,7 +476,44 @@ class _Planner:
 
     def _expression(self, place: _Place, node: Opaque, changes: list[Change], work: _Work) -> None:
         shown = _short(place.source.text[node.start : node.end])
-        work.by_hand(changes, f"it is set by an expression: `{shown}`", place.source, node.start)
+        variable = _VARIABLE.fullmatch(place.source.text, node.start, node.end)
+        if variable is None or not place.depth:
+            work.by_hand(
+                changes, f"it is set by an expression: `{shown}`", place.source, node.start
+            )
+            return
+
+        name = variable.group(1)
+        if self._uses(place.trace.directories[place.depth], name) != 1:
+            note = f"the module uses its input `{name}` in more than one place"
+            work.by_hand(changes, note, place.source, node.start)
+            return
+        module = place.trace.address.modules[place.depth - 1]
+        source, call = self._block(place.trace.calls[place.depth - 1], "module", module)
+        if {"count", "for_each"} & call.body.attributes.keys():
+            note = "the module is called several times by one block"
+            work.by_hand(changes, note, source, call.start)
+            return
+        given = call.body.attributes.get(name)
+        if given is None:
+            note = f"the module call does not set `{name}`, so the module's default applies"
+            work.by_hand(changes, note, source, call.start)
+            return
+        self._value(
+            replace(place, source=source, depth=place.depth - 1), given.value, changes, work
+        )
+
+    def _uses(self, directory: Path, name: str) -> int:
+        """How often a module's code mentions an input, comments included."""
+        pattern = re.compile(rf"\bvar\.{re.escape(name)}(?![\w-])")
+        try:
+            return sum(
+                len(pattern.findall(file.read_text(encoding="utf-8", errors="replace")))
+                for file in sorted(directory.iterdir())
+                if file.is_file() and file.name.endswith(CONFIG_SUFFIXES)
+            )
+        except OSError as exc:
+            raise _ByHand("the module's code could not be read") from exc
 
     def _scalar(self, place: _Place, node: Scalar, change: Change, work: _Work) -> None:
         source = place.source

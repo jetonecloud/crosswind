@@ -364,3 +364,81 @@ def test_paths_start_at_the_top_of_the_repository(tmp_path: Path) -> None:
     write(tmp_path, "infra/app/main.tf", 'resource "t" "a" {\n  n = 1\n}\n')
     plan = adopt(report(finding("t.a", ("n", 1, 2))), tmp_path / "infra")
     assert [file.path for file in plan.files] == ["infra/app/main.tf"]
+
+
+# --- modules --------------------------------------------------------------
+
+CALL = """\
+module "net" {
+  source = "../modules/net"
+  size   = "small"
+  tags   = { A = "1" }
+}
+"""
+MODULE = """\
+variable "size" {}
+variable "tags" {}
+variable "other" { default = 1 }
+resource "t" "a" {
+  size  = var.size
+  tags  = var.tags
+  other = var.other
+  fixed = 1
+}
+"""
+
+
+def module_plan(tmp_path: Path, *changes: Row, call: str = CALL, module: str = MODULE) -> Plan:
+    write(tmp_path, "app/main.tf", call)
+    write(tmp_path, "modules/net/main.tf", module)
+    return adopt(report(finding("module.net.t.a", *changes)), tmp_path)
+
+
+def test_an_input_is_changed_where_the_stack_sets_it(tmp_path: Path) -> None:
+    plan = module_plan(tmp_path, ("size", "small", "big"), ("tags.B", None, "2"))
+    (file,) = plan.files
+    assert (file.path, plan.exit_code) == ("app/main.tf", 0)
+    assert file.after == CALL.replace("small", "big").replace('"1" }', '"1", B = "2" }')
+
+
+def test_an_input_is_followed_through_two_modules(tmp_path: Path) -> None:
+    write(tmp_path, "app/main.tf", CALL)
+    write(
+        tmp_path,
+        "modules/net/main.tf",
+        'module "in" {\n  source = "./in"\n  n = var.size\n}\n',
+    )
+    write(tmp_path, "modules/net/in/main.tf", 'resource "t" "a" {\n  n = var.n\n}\n')
+    data = report(finding("module.net.module.in.t.a", ("n", "small", "big")))
+    (file,) = adopt(data, tmp_path).files
+    assert file.after == CALL.replace("small", "big")
+
+
+@pytest.mark.parametrize(
+    ("change", "call", "module", "words"),
+    [
+        (("fixed", 1, 2), CALL, MODULE, "inside a module"),
+        (("fixed", 1, None), CALL, MODULE, "inside a module"),
+        (("other", 1, 2), CALL, MODULE, "does not set `other`"),
+        (
+            ("size", "small", "big"),
+            CALL,
+            MODULE + 'resource "t" "b" {\n  size = var.size\n}\n',
+            "more than one place",
+        ),
+        (("size", "small", "big"), CALL.replace('"small"', "var.s"), MODULE, "expression: `var.s`"),
+        (("size", "small", "big"), CALL.replace("tags", "count = 1\n  tags"), MODULE, "one block"),
+        (
+            ("size", "small", "big"),
+            CALL.replace("../modules/net", "org/net/x"),
+            MODULE,
+            "not found",
+        ),
+    ],
+)
+def test_module_code_is_not_edited(
+    tmp_path: Path, change: Row, call: str, module: str, words: str
+) -> None:
+    plan = module_plan(tmp_path, change, call=call, module=module)
+    assert plan.files == ()
+    assert words in str(plan.items(Status.BY_HAND)[0].note)
