@@ -345,6 +345,25 @@ class SourceLocation:
         return {"file": self.file, "line": self.line, "precision": self.precision}
 
 
+@dataclass(frozen=True)
+class CodeOwners:
+    """Who the repository's CODEOWNERS file says looks after a resource's code.
+
+    Somebody to ask, not somebody to blame: this says nothing about who made
+    the change, which is what `Attribution` is for.
+    """
+
+    #: As written: `@org/team`, `@user` or an email address. Empty when the
+    #: line that matched names nobody, which is how a file says "unowned".
+    names: tuple[str, ...]
+    #: The file and line that say so. The file is relative to the repository.
+    source: str
+    line: int
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"names": list(self.names), "source": self.source, "line": self.line}
+
+
 #: Hex characters kept from the digest. Twelve is 48 bits: this tells two
 #: states of one resource apart, it does not have to resist an attacker.
 FINGERPRINT_LENGTH = 12
