@@ -39,7 +39,7 @@ from typing import Any
 from crosswind import __version__
 from crosswind.core.accept import describe as describe_acceptance
 from crosswind.core.findings import DriftKind, Finding, Severity, StackResult
-from crosswind.core.report.words import reason
+from crosswind.core.report.words import owner_names, reason
 from crosswind.core.scan import Report
 
 SARIF_VERSION = "2.1.0"
@@ -249,6 +249,7 @@ def _result(
             "fingerprint": finding.fingerprint,
             "attribution": finding.attribution.confidence.value,
             "locationPrecision": finding.location.precision if finding.location else None,
+            "codeOwners": list(owner_names(finding)),
         },
     }
     if finding.attribution.known and finding.attribution.event is not None:
@@ -333,6 +334,8 @@ def _message(finding: Finding) -> str:
     else:
         parts.append(f"Who: unknown ({reason(attribution.reason)}).")
 
+    if owner_names(finding):
+        parts.append(f"Code owner: {', '.join(owner_names(finding))}.")
     if finding.cost is not None:
         # The basis travels with the figure here as in every format.
         parts.append(

@@ -23,6 +23,8 @@ from crosswind.core.report.words import (
     ACCEPTED_NOTE,
     READ_ONLY_NOTE,
     describe_location,
+    owner_counts,
+    owner_names,
     reason,
 )
 from crosswind.core.scan import Report
@@ -32,6 +34,9 @@ DETAIL_LIMIT = 20
 
 #: Attribute changes per finding before the list is cut.
 CHANGE_LIMIT = 10
+
+#: Owners in the summary table. The JSON has them all.
+OWNER_LIMIT = 10
 
 #: A GitHub job summary is truncated past 1 MiB without telling you. Well
 #: under it, because a report that long has already failed as communication.
@@ -108,6 +113,15 @@ def _summary_table(report: Report) -> str:
         f"| Findings | {counts['critical']} critical, {counts['high']} high, "
         f"{counts['medium']} medium, {counts['low']} low |"
     )
+    owners = owner_counts(report.reportable)
+    if owners:
+        listed = [
+            f"{f'`{_cell(name)}`' if '@' in name else name} {count}"
+            for name, count in owners[:OWNER_LIMIT]
+        ]
+        if len(owners) > OWNER_LIMIT:
+            listed.append(f"and {len(owners) - OWNER_LIMIT} more")
+        rows.append(f"| By code owner | {', '.join(listed)} |")
     if report.accepted:
         rows.append(f"| Accepted for now, not counted | {len(report.accepted)} |")
     if report.ignored_total:
@@ -182,6 +196,7 @@ def _one(finding: Finding) -> str:
             if finding.location is not None
             else []
         ),
+        *([f"- **Code owner:** {_owners(finding)}"] if owner_names(finding) else []),
         f"- **Why it matters:** {finding.severity_reason} "
         f"<sub>rule `{_cell(finding.severity_rule)}`</sub>",
         f"- **Who changed it:** {_who(finding)}",
@@ -239,6 +254,11 @@ def _accepted(report: Report) -> str:
             f"{_cell(finding.acceptance.reason)} |"
         )
     return "\n".join(lines)
+
+
+def _owners(finding: Finding) -> str:
+    """Owners as code spans: a bare `@org/team` in a comment notifies them all."""
+    return ", ".join(f"`{_cell(name)}`" for name in owner_names(finding))
 
 
 def _who(finding: Finding) -> str:

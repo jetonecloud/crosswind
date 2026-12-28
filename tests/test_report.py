@@ -21,6 +21,7 @@ from crosswind.core.findings import (
     AcceptanceStatus,
     AttributeChange,
     Attribution,
+    CodeOwners,
     Confidence,
     CostEstimate,
     DriftKind,
@@ -684,3 +685,54 @@ def test_a_finding_without_a_location_renders_no_code_line(fmt: str) -> None:
 
     assert "Code" not in output
     assert "code:" not in output
+
+
+# --- whose code it is ----------------------------------------------------
+
+
+def owned(*names: str, address: str = "aws_security_group.api") -> Finding:
+    owners = CodeOwners(names=names, source="CODEOWNERS", line=3)
+    return replace(finding(address=address), code_owners=owners)
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_every_format_names_the_code_owners(fmt: str) -> None:
+    output = rendered(fmt, report(stacks=drifted(owned("@org/network", "ops@example.com"))))
+
+    assert "@org/network" in output
+    assert "ops@example.com" in output
+
+
+@pytest.mark.parametrize("fmt", ["terminal", "markdown", "html"])
+def test_without_owners_nothing_is_said_about_them(fmt: str) -> None:
+    for item in (finding(), owned()):
+        assert "owner" not in rendered(fmt, report(stacks=drifted(item))).lower()
+
+
+def test_an_owner_is_shown_apart_from_who_made_the_change() -> None:
+    output = rendered("terminal", report(stacks=drifted(owned("@org/network"))))
+
+    assert "owner: @org/network" in output
+    assert "who: unknown" in output
+
+
+def test_findings_are_counted_per_owner() -> None:
+    stacks = drifted(
+        owned("@org/data", address="a.a"),
+        owned("@org/network", "@org/data", address="a.b"),
+        finding(address="a.c"),
+    )
+
+    assert "By owner: @org/data 2, @org/network 1, no owner 1." in rendered(
+        "terminal", report(stacks=stacks)
+    )
+    assert "| By code owner | `@org/data` 2, `@org/network` 1, no owner 1 |" in rendered(
+        "markdown", report(stacks=stacks)
+    )
+
+
+def test_markdown_never_mentions_an_owner_bare() -> None:
+    """A bare `@org/team` in a pull request comment notifies the whole team."""
+    output = rendered("markdown", report(stacks=drifted(owned("@org/network"))))
+
+    assert output.count("@org/network") == output.count("`@org/network`") == 2

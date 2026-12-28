@@ -34,6 +34,8 @@ from crosswind.core.report.words import (
     ACCEPTED_NOTE,
     FAILED_NOTE,
     describe_location,
+    owner_counts,
+    owner_names,
     reason,
 )
 from crosswind.core.scan import Report
@@ -146,6 +148,10 @@ def _summary(report: Report) -> str:
     if report.ignored_total:
         stacks += f" &middot; {report.ignored_total} suppressed by <code>.crosswindignore</code>"
     stacks += "</p>"
+    owners = owner_counts(report.reportable)
+    if owners:
+        listed = " &middot; ".join(f"{escape(name)} {count}" for name, count in owners)
+        stacks += f'<p class="stacks">By code owner: {listed}</p>'
 
     if not report.reportable and not report.failed_stacks and report.accepted:
         count = len(report.accepted)
@@ -261,6 +267,7 @@ def _card(finding: Finding) -> str:
   <p class="meta">{escape(finding.stack)} &middot; {escape(finding.resource_type)}
   &middot; {escape(finding.kind.label)}</p>
   {_location(finding)}
+  {_owners(finding)}
   {_lapsed(finding)}
   {table}
   <p class="why">{escape(finding.severity_reason)}
@@ -282,6 +289,14 @@ def _location(finding: Finding) -> str:
         f'<p class="code"><span class="k">Code</span> '
         f"<code>{escape(describe_location(finding.location))}</code></p>"
     )
+
+
+def _owners(finding: Finding) -> str:
+    """Who to ask about the code, when CODEOWNERS says."""
+    names = owner_names(finding)
+    if not names:
+        return ""
+    return f'<p class="code"><span class="k">Code owner</span> {escape(", ".join(names))}</p>'
 
 
 def _lapsed(finding: Finding) -> str:

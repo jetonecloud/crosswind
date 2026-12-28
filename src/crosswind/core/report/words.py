@@ -8,7 +8,9 @@ drift apart and describe the same situation three different ways.
 
 from __future__ import annotations
 
-from crosswind.core.findings import SourceLocation
+from collections.abc import Sequence
+
+from crosswind.core.findings import Finding, SourceLocation
 
 #: Attribution reason codes in words. The code is what a consumer branches
 #: on; this is what a person reads.
@@ -72,3 +74,28 @@ def describe_location(location: SourceLocation) -> str:
     if location.precision == "stack":
         return f"{location.file} (the stack's main file; the block was not found)"
     return location.label
+
+
+def owner_names(finding: Finding) -> tuple[str, ...]:
+    """Who CODEOWNERS says to ask. Empty when it names nobody."""
+    return finding.code_owners.names if finding.code_owners else ()
+
+
+def owner_counts(findings: Sequence[Finding]) -> list[tuple[str, int]]:
+    """How many findings each owner has, most first, and how many have none.
+
+    A finding with two owners counts for both, so these can add up to more
+    than the findings there are. Empty when no finding has an owner: a
+    repository without a CODEOWNERS file does not need telling.
+    """
+    counts: dict[str, int] = {}
+    unowned = 0
+    for finding in findings:
+        names = dict.fromkeys(owner_names(finding))
+        unowned += not names
+        for name in names:
+            counts[name] = counts.get(name, 0) + 1
+    if not counts:
+        return []
+    ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+    return [*ranked, *([("no owner", unowned)] if unowned else [])]

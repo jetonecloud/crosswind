@@ -22,6 +22,8 @@ from crosswind.core.report.words import (
     ACCEPTED_NOTE,
     FAILED_NOTE,
     describe_location,
+    owner_counts,
+    owner_names,
     reason,
 )
 from crosswind.core.scan import Report
@@ -32,6 +34,9 @@ DETAIL_LIMIT = 10
 
 #: Attribute changes shown per finding before we stop and say how many more.
 CHANGE_LIMIT = 6
+
+#: Owners on the summary line. The JSON has them all.
+OWNER_LIMIT = 5
 
 _RULE = "-" * 72
 
@@ -130,6 +135,12 @@ def _summary(report: Report) -> list[str]:
         f"{total} finding{'s' if total != 1 else ''}" + (f": {', '.join(parts)}" if parts else ""),
         f"  {len(report.drifted_stacks)} of {len(report.stacks)} stacks have drift.",
     ]
+    owners = owner_counts(report.reportable)
+    if owners:
+        listed = [f"{name} {count}" for name, count in owners[:OWNER_LIMIT]]
+        if len(owners) > OWNER_LIMIT:
+            listed.append(f"and {len(owners) - OWNER_LIMIT} more")
+        lines.append(f"  By owner: {', '.join(listed)}.")
     if accepted:
         lines.append(f"  {accepted} more accepted for now and not counted, listed below.")
     if report.ignored_total:
@@ -164,6 +175,8 @@ def _one(finding: Finding) -> list[str]:
     ]
     if finding.location is not None:
         lines.append(f"      code: {describe_location(finding.location)}")
+    if owner_names(finding):
+        lines.append(f"      owner: {', '.join(owner_names(finding))}")
     if finding.acceptance is not None and not finding.acceptance.active:
         # An acceptance that no longer holds is why this is back in the
         # count, which is the first thing its owner will want to know.
@@ -209,6 +222,8 @@ def _accepted(report: Report) -> list[str]:
         lines.append(f"      stack: {finding.stack}   ({finding.kind.label})")
         if finding.location is not None:
             lines.append(f"      code: {describe_location(finding.location)}")
+        if owner_names(finding):
+            lines.append(f"      owner: {', '.join(owner_names(finding))}")
         lines.append(f"      {describe_acceptance(finding.acceptance)}")
         for index, line in enumerate(_wrap(finding.acceptance.reason, width=58)):
             lines.append(f"      {'reason: ' if index == 0 else '        '}{line}")

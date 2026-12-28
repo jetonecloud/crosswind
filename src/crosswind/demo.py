@@ -36,6 +36,7 @@ from crosswind.core.findings import (
     AcceptanceStatus,
     AttributeChange,
     Attribution,
+    CodeOwners,
     Confidence,
     CostEstimate,
     DriftKind,
@@ -65,6 +66,12 @@ DEMO_LOCATIONS: dict[str, SourceLocation] = {
     'aws_ecs_service.api["worker"]': SourceLocation("infra/prod/services/ecs.tf", 58),
     "aws_iam_role.worker": SourceLocation("infra/prod/services/iam.tf", 9),
     "aws_autoscaling_group.workers": SourceLocation("infra/prod/services/asg.tf", 22),
+}
+
+#: Who "owns" each demo stack. One has nobody, as one always does.
+DEMO_OWNERS: dict[str, CodeOwners] = {
+    "infra/prod/network": CodeOwners(("@example/network",), ".github/CODEOWNERS", 4),
+    "infra/prod/data": CodeOwners(("@example/data",), ".github/CODEOWNERS", 5),
 }
 
 
@@ -482,11 +489,15 @@ def demo_report(min_severity: Severity = Severity.LOW) -> Report:
 
 
 def _placed(*stacks: StackResult) -> tuple[StackResult, ...]:
-    """Give every stack its main file and every finding its location."""
+    """Give every stack its main file and every finding its location and owner."""
     placed = []
     for stack in stacks:
         findings = tuple(
-            replace(finding, location=DEMO_LOCATIONS.get(finding.address))
+            replace(
+                finding,
+                location=DEMO_LOCATIONS.get(finding.address),
+                code_owners=DEMO_OWNERS.get(finding.stack),
+            )
             for finding in stack.findings
         )
         placed.append(replace(stack, findings=findings, source_file=f"{stack.path}/main.tf"))
