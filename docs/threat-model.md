@@ -28,8 +28,8 @@ is the reasoning.
 
 **Not trusted, and defended against:**
 
-- `.crosswind.yml`, `.crosswindignore` and `.crosswind-accept.yml` contents,
-  as *data*
+- `.crosswind.yml`, `.crosswindignore`, `.crosswind-accept.yml` and
+  `CODEOWNERS` contents, as *data*
 - Attribute values from state, including names and tags
 - CloudTrail event contents
 - Terraform's stdout and stderr
@@ -80,6 +80,14 @@ decision is in version control, it is in the report, and it ends. If the
 people who can change the repository are not the people who should decide
 what drift is acceptable, run the scan that matters with `--no-acceptances`.
 A command-line flag is a decision made outside the repo.
+
+### Someone commits a hostile `CODEOWNERS`
+
+They can put the wrong team on a finding, and that is all: an owner is never
+used for severity, attribution or the exit code. Names are limited to the
+characters GitHub allows, so they cannot carry markup or escape sequences.
+Patterns are not compiled into one regular expression, so one cannot be
+written to hang the scan. A file that links out of the repository is not read.
 
 ### Someone puts markup in a resource name or tag
 

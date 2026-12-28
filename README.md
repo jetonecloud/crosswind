@@ -43,12 +43,16 @@ Formats: `terminal` (default), `html`, `markdown`, `json` and `sarif`.
   [CRITICAL] aws_security_group.api
       stack: infra/prod/network   (changed)
       code: infra/prod/network/security_groups.tf:14
+      owner: @example/network
       ingress.0.cidr_blocks.0: 10.0.0.0/8 -> 0.0.0.0/0
       why: An inbound security group rule now accepts traffic from the whole
            internet.
       who: dmitri via AuthorizeSecurityGroupIngress at 2026-11-02 19:29 UTC
       do: revert
 ```
+
+`owner` comes from your `CODEOWNERS` file, if you have one
+([`docs/code-owners.md`](docs/code-owners.md)).
 
 ## Comparing two runs
 

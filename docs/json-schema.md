@@ -4,7 +4,7 @@
 contract for anything programmatic — a dashboard, a diff between runs, a
 Slack bot somebody writes.
 
-Current version: **`1.3`**.
+Current version: **`1.4`**.
 
 ## Compatibility
 
@@ -34,7 +34,7 @@ if major != 1:
 
 ```json
 {
-  "schema_version": "1.3",
+  "schema_version": "1.4",
   "tool": "crosswind",
   "generated_at": "2026-11-03T14:30:00+00:00",
   "started_at": "2026-11-03T14:29:48+00:00",
@@ -181,6 +181,11 @@ lists are the full picture.
     "file": "infra/prod/network/security_groups.tf",
     "line": 14,
     "precision": "resource"
+  },
+  "code_owners": {
+    "names": ["@example/network"],
+    "source": ".github/CODEOWNERS",
+    "line": 4
   }
 }
 ```
@@ -199,6 +204,7 @@ lists are the full picture.
 | `recommendation` | string | `revert`, `update_code` or `investigate`. Crosswind never performs any of them. |
 | `acceptance` | object \| null | Set when an entry in `.crosswind-accept.yml` names this resource, whether or not it still holds. See [below](#acceptance). Added in 1.1. |
 | `location` | object \| null | Where the resource is declared: `file` (relative to the scan root), `line` (from 1) and `precision` (`resource`, `module` or `stack`). `null` when it could not be worked out. Not part of the `fingerprint`. See [`code-scanning.md`](code-scanning.md#how-a-location-is-found). Added in 1.2. |
+| `code_owners` | object \| null | Who `CODEOWNERS` says looks after the file in `location`: `names` as written, and the `source` file (relative to the repository) and `line` that say so. `names` is empty when that line names nobody. `null` when there is no file or no line matches. Not who made the change: that is `attribution`. See [`code-owners.md`](code-owners.md). Added in 1.4. |
 
 `drift_kind: deleted` means the refresh could not find the resource, so it
 has dropped out of state — **not** that Terraform wants to delete anything.

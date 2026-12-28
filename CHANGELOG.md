@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- **Findings name the owner of the code.** If the repository has a `CODEOWNERS` file, every finding says who looks after the file its resource is declared in, and the summary counts findings per owner. CloudTrail often cannot say who made a change, and this says who to ask. See [`docs/code-owners.md`](docs/code-owners.md).
+  - It is kept apart from "who", which is still only ever a person CloudTrail names. An owner changes no severity, count, fingerprint or exit code.
+  - The file is read by GitHub's rules. Lines GitHub would reject are skipped, and the report says which.
+  - A resource in a local module belongs to the module's owner.
+  - Names are code spans in Markdown, so a report posted as a comment notifies nobody.
+  - JSON report schema **1.4**: `code_owners` on every finding. SARIF results have `codeOwners`.
 - **`crosswind adopt` writes drift into the code.** The report has always said "update code" and left the finding of every value to you. Give it a JSON report and it prints a patch for `git apply`. It changes no file. See [`docs/adopting.md`](docs/adopting.md).
   - **An edit is only made where the code has the literal that the state had.** Expressions, `count` and `for_each`, code shared by workspaces or modules, and nested blocks that cannot be told apart are listed with the file, the line and the reason instead.
   - Lists, maps and nested blocks are edited in place, with their layout and comments kept. An input of a local module is changed in the `module` block that sets it.

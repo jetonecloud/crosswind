@@ -362,6 +362,11 @@ parser, and does not need to be: a location is a pointer for the reader and
 never feeds a score, a count or a fingerprint, so getting one wrong costs a
 reader a scroll, not a finding.
 
+Owners come from `core/owners.py`, which reads the repository's `CODEOWNERS`
+file and looks up each finding's location in it. An owner is not attribution
+and is never used as a fallback for it: "unknown" stays "unknown". See
+[`docs/code-owners.md`](code-owners.md).
+
 ## What is deliberately not here
 
 Auto-remediation, a watch mode, a server, a dashboard, Slack, other clouds,
