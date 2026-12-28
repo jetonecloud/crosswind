@@ -24,6 +24,7 @@ security group.
 
 from __future__ import annotations
 
+import posixpath
 import time
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -35,6 +36,7 @@ from typing import Any
 from crosswind.core import accept as accept_module
 from crosswind.core import cost as cost_module
 from crosswind.core import ignore as ignore_module
+from crosswind.core import owners as owners_module
 from crosswind.core import tfworkspace
 from crosswind.core.attribution.lookup import Lookup, NullLookup
 from crosswind.core.attribution.mapping import Mapping, load_mapping
@@ -55,7 +57,7 @@ from crosswind.core.findings import (
 from crosswind.core.plan import DriftedResource, MalformedPlan, parse_plan
 from crosswind.core.redact import scrub_text
 from crosswind.core.severity import RuleSet
-from crosswind.core.source import Locator, repository_prefix
+from crosswind.core.source import Locator, repository_prefix, repository_root
 from crosswind.core.terraform import Binary, Runner, TerraformError
 from crosswind.core.workspace import Workspace, install_handlers, workspace
 
@@ -66,7 +68,7 @@ EXIT_CLEAN = 0
 EXIT_DRIFT = 1
 EXIT_ERROR = 2
 
-SCHEMA_VERSION = "1.3"
+SCHEMA_VERSION = "1.4"
 
 
 @dataclass
@@ -269,6 +271,8 @@ def scan(request: ScanRequest) -> Report:
 
     scans = sorted(scans, key=lambda scanned: scanned.result.path)
     results, attribution_note = _attribute_all(scans, request)
+    source_root = repository_prefix(request.root)
+    results, owner_notes = _own_all(results, request.root, source_root)
     results, unused, acceptance_notes = _accept_all(results, request, started.date())
 
     return Report(
@@ -279,11 +283,11 @@ def scan(request: ScanRequest) -> Report:
         binary=request.binary.label,
         account=request.account,
         identity=request.identity,
-        notes=request.notes + _workspace_notes(scans) + acceptance_notes,
+        notes=request.notes + _workspace_notes(scans) + owner_notes + acceptance_notes,
         attribution_note=attribution_note,
         config_source=request.config.source,
         unused_acceptances=unused,
-        source_root=repository_prefix(request.root),
+        source_root=source_root,
     )
 
 
@@ -301,6 +305,40 @@ def _workspace_notes(scans: Sequence[_StackScan]) -> tuple[str, ...]:
     return (
         f"Some stacks have Terraform workspaces that were not checked: "
         f"{'; '.join(left_out[:5])}{more}. Use --all-workspaces, or name the ones that matter.",
+    )
+
+
+def _own_all(
+    results: Sequence[StackResult], root: Path, source_root: str | None
+) -> tuple[list[StackResult], tuple[str, ...]]:
+    """Say whose code each finding is in, where CODEOWNERS does.
+
+    It goes by the file in the finding's location, so a resource in a shared
+    module belongs to whoever owns the module, not the stack that calls it.
+    """
+    top = repository_root(root)
+    found = owners_module.load(top) if top is not None else None
+    if found is None or not any(result.findings for result in results):
+        return list(results), ()
+
+    def owned(finding: Finding) -> Finding:
+        if finding.location is None:
+            return finding
+        path = posixpath.join(source_root or "", finding.location.file)
+        return replace(finding, code_owners=found.owners_of(path))
+
+    updated = [
+        replace(result, findings=tuple(owned(finding) for finding in result.findings))
+        for result in results
+    ]
+    if not found.skipped:
+        return updated, ()
+    count = len(found.skipped)
+    listed = ", ".join(str(line) for line in found.skipped[:5])
+    more = f" and {count - 5} more" if count > 5 else ""
+    return updated, (
+        f"{found.source} has lines GitHub would not accept, so they were skipped "
+        f"and the owners shown may be wrong: line{'s' if count != 1 else ''} {listed}{more}.",
     )
 
 

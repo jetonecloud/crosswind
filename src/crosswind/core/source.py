@@ -491,13 +491,10 @@ def _json_declarations(file: Path, text: str) -> list[Found]:
     return found
 
 
-def repository_prefix(root: Path) -> str | None:
-    """The scan root's path inside its git repository, or `None`.
+def repository_root(root: Path) -> Path | None:
+    """The top of the git repository `root` is in, or `None` outside one.
 
-    `""` when the scan root is the repository root. Code scanning resolves a
-    SARIF location against the repository, so a scan of `infra/prod` has to
-    say `infra/prod/network/main.tf`, not `network/main.tf`. Found by
-    looking for `.git` in the root and its parents; nothing is run.
+    Found by looking for `.git` in the root and its parents; nothing is run.
     """
     try:
         resolved = root.resolve()
@@ -505,6 +502,19 @@ def repository_prefix(root: Path) -> str | None:
         return None
     for candidate in (resolved, *resolved.parents):
         if (candidate / ".git").exists():
-            relative = resolved.relative_to(candidate).as_posix()
-            return "" if relative == "." else relative
+            return candidate
     return None
+
+
+def repository_prefix(root: Path) -> str | None:
+    """The scan root's path inside its git repository, or `None`.
+
+    `""` when the scan root is the repository root. Code scanning resolves a
+    SARIF location against the repository, so a scan of `infra/prod` has to
+    say `infra/prod/network/main.tf`, not `network/main.tf`.
+    """
+    top = repository_root(root)
+    if top is None:
+        return None
+    relative = root.resolve().relative_to(top).as_posix()
+    return "" if relative == "." else relative

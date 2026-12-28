@@ -433,6 +433,9 @@ class Finding:
     #: A pointer for the reader, never part of the fingerprint: moving a
     #: block to another file is not a change to the drift.
     location: SourceLocation | None = None
+    #: Who CODEOWNERS says looks after the file in `location`. `None` when
+    #: there is no such file or no line in it matches.
+    code_owners: CodeOwners | None = None
 
     @property
     def id(self) -> str:
@@ -480,6 +483,7 @@ class Finding:
             "cost": self.cost.to_dict() if self.cost else None,
             "acceptance": self.acceptance.to_dict() if self.acceptance else None,
             "location": self.location.to_dict() if self.location else None,
+            "code_owners": self.code_owners.to_dict() if self.code_owners else None,
         }
 
 

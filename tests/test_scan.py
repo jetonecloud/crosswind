@@ -9,6 +9,7 @@ exception — can be exercised without a cloud account.
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -592,7 +593,7 @@ def test_a_finding_points_at_the_block_that_declares_it(tmp_path: Path, fake_run
     assert (location.file, location.line, location.precision) == ("prod/network.tf", 3, "resource")
     assert report.stacks[0].source_file == "prod/main.tf"
     payload = report.to_dict()
-    assert payload["schema_version"] == "1.3"
+    assert payload["schema_version"] == "1.4"
     assert payload["findings"][0]["location"] == {
         "file": "prod/network.tf",
         "line": 3,
@@ -643,3 +644,65 @@ def test_a_location_never_changes_the_fingerprint(tmp_path: Path, fake_runner) -
 
     assert after.location is not None and after.location.file == "prod/sg.tf"
     assert after.fingerprint == before
+
+
+# --- whose code it is ------------------------------------------------------
+
+
+def _in_repository(tmp_path: Path, codeowners: str) -> ScanRequest:
+    """A scan of `infra/`, one level below the top of a repository."""
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "CODEOWNERS").write_text(codeowners)
+    return make_request(tmp_path / "infra", ["prod"])
+
+
+def test_a_finding_names_the_owners_of_the_file_it_is_in(tmp_path: Path, fake_runner) -> None:
+    fake_runner({"prod": drift_payload()})
+    request = _in_repository(tmp_path, "* @org/platform\n/infra/prod/sg.tf @org/network\n")
+    (tmp_path / "infra/prod/sg.tf").write_text('resource "aws_security_group" "web" {}\n')
+
+    report = scan(request)
+
+    assert report.to_dict()["findings"][0]["code_owners"] == {
+        "names": ["@org/network"],
+        "source": "CODEOWNERS",
+        "line": 2,
+    }
+    assert not any("CODEOWNERS" in note for note in report.notes)
+
+
+def test_a_resource_in_a_local_module_belongs_to_the_modules_owner(
+    tmp_path: Path, fake_runner
+) -> None:
+    fake_runner({"prod": drift_payload("module.net.aws_security_group.web")})
+    request = _in_repository(tmp_path, "/infra/prod/ @org/prod\n/infra/modules/ @org/modules\n")
+    (tmp_path / "infra/prod/main.tf").write_text('module "net" {\n  source = "../modules/net"\n}\n')
+    module = tmp_path / "infra/modules/net"
+    module.mkdir(parents=True)
+    (module / "main.tf").write_text('resource "aws_security_group" "web" {}\n')
+
+    owners = scan(request).findings[0].code_owners
+
+    assert owners is not None and owners.names == ("@org/modules",)
+
+
+def test_owners_change_nothing_else_about_a_finding(tmp_path: Path, fake_runner) -> None:
+    fake_runner({"prod": drift_payload()})
+    request = _in_repository(tmp_path, "* @org/platform\n")
+    owned = scan(request)
+    (tmp_path / "CODEOWNERS").unlink()
+    plain = scan(request)
+
+    assert plain.findings[0].code_owners is None
+    assert replace(owned.findings[0], code_owners=None) == plain.findings[0]
+    assert owned.findings[0].fingerprint == plain.findings[0].fingerprint
+    assert owned.exit_code == plain.exit_code
+
+
+def test_skipped_codeowners_lines_are_reported(tmp_path: Path, fake_runner) -> None:
+    fake_runner({"prod": drift_payload()})
+    request = _in_repository(tmp_path, "* @org/platform\n/infra/ nobody\n")
+
+    report = scan(request)
+
+    assert any("CODEOWNERS" in note and "line 2." in note for note in report.notes)
